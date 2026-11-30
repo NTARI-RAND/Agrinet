@@ -18,6 +18,10 @@ function requestError(response, data) {
   const error = new Error(data?.error || data?.message || `Request failed with status ${response.status}`);
   error.status = response.status;
   error.data = data;
+  const retryAfter = response.headers.get('Retry-After');
+  if (response.status === 429 && /^\d+$/.test(retryAfter ?? '')) {
+    error.retryAfter = Number(retryAfter);
+  }
   return error;
 }
 
@@ -51,26 +55,75 @@ export function createAccountClient({ baseUrl = '', apiKey = '', fetchImpl = (..
   }
   const url = path => apiUrl(baseUrl, path);
   const headers = () => requestHeaders(token, apiKey);
-  async function read(method, path, body, binary = false) {
-    const started = version;
-    const options = { method, headers: headers(), redirect: 'error' };
+  async function readPage(method, path, body, binary, started, signal) {
+    const options = { method, headers: headers(), redirect: 'error', signal };
     if (body !== undefined) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
     const response = await fetchImpl(url(path), options);
     const data = await responseData(response, binary);
+    signal?.throwIfAborted();
     if (version !== started) throw new Error('Account changed during request');
     if (!response.ok) {
       if (response.status === 401) setToken(null);
       throw requestError(response, data);
     }
-    return data;
+    return { data, cursor: method === 'GET' && !binary && response.headers.get('X-Next-Cursor') };
+  }
+  function openPages(method, path, body, binary, signal) {
+    const started = version;
+    const seen = new Set();
+    const [pathname, query = ''] = path.split('?');
+    const params = new URLSearchParams(query);
+    let cursor;
+    let done = false;
+    return async () => {
+      if (done) return null;
+      signal?.throwIfAborted();
+      if (version !== started) throw new Error('Account changed during request');
+      let requestPath = path;
+      if (cursor) {
+        if (seen.size >= 9999 || seen.has(cursor) || !/^[\w-]+$/.test(cursor) || cursor.length > 16384) {
+          throw new Error('Invalid collection cursor');
+        }
+        params.set('cursor', cursor);
+        requestPath = `${pathname}?${params}`;
+      }
+      const page = await readPage(method, requestPath, cursor ? undefined : body, binary, started, signal);
+      if (cursor) {
+        if (!Array.isArray(page.data)) throw new Error('Invalid collection page');
+        seen.add(cursor);
+      }
+      cursor = page.cursor;
+      done = !cursor || !Array.isArray(page.data);
+      return page;
+    };
+  }
+  function collectionPages(path, signal) {
+    const next = openPages('GET', path, undefined, false, signal);
+    return async () => {
+      const page = await next();
+      if (!page) return null;
+      if (!Array.isArray(page.data)) throw new Error('Invalid collection page');
+      return page.data;
+    };
+  }
+  async function read(method, path, body, binary = false) {
+    const next = openPages(method, path, body, binary);
+    const first = await next();
+    if (!first.cursor || !Array.isArray(first.data)) return first.data;
+
+    const items = [...first.data];
+    for (let page = await next(); page; page = await next()) {
+      items.push(...page.data);
+    }
+    return items;
   }
   async function attachment(path, conversationId) {
     if (!token) throw new Error('Sign in to download attachments');
     return read('GET', attachmentDestination(path, conversationId), undefined, true);
   }
 
-  return { setToken, getToken: () => token, changes, url, headers, request: read, attachment };
+  return { setToken, getToken: () => token, changes, url, headers, request: read, collectionPages, attachment };
 }
