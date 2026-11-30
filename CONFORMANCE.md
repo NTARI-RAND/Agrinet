@@ -56,7 +56,8 @@ claims above. SSE uses the same verified owner identity before stream headers,
 implemented in `backend/lib/conversationStreams.js` and checked by
 `backend/__tests__/conversationStreams.test.js`. The unrestricted global feed
 is retired. Streams expire with the account token and close on local parent
-deletion after retryable message cleanup. Shared request/capacity guards bind
+deletion after retryable message cleanup. Streams disconnect before exceeding
+their per-connection output buffer limit. Shared request/capacity guards bind
 to the verified account; Redis is required across replicas. Bindings include
 `backend/middleware/streamConcurrency.js`, `backend/__tests__/streamCapacity.test.js`
 and the optional real-Redis `streamSharedCapacity.test.js`. Shared capacity does

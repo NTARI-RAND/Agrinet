@@ -181,6 +181,25 @@ describe('production conversation SSE boundary', () => {
       for (const res of held) res.emit('close');
     }
   });
+  test('a stream at its buffered output limit disconnects and frees capacity', async () => {
+    const headers = { Authorization: bearer('buffer-limit-owner') };
+    const room = '/stream/buffer-limit-room';
+    mockConversations.set('buffer-limit-room', { id: 'buffer-limit-room', ownerId: 'buffer-limit-owner' });
+    const healthy = (await open(room, headers)).body.getReader();
+    for (let i = 0; i < 3; i++) expect((await open(room, headers)).status).toBe(200);
+    server.prependOnceListener('request', (_req, res) => {
+      // Model an already-buffered response without depending on socket timing.
+      Object.defineProperty(res, 'writableLength', { value: 4 * 1024 * 1024 });
+    });
+    const slow = (await open(room, headers)).body.getReader();
+    expect((await open(room, headers)).status).toBe(429);
+
+    global.emitMessage('buffer-limit-room', { content: 'next message' });
+    await expect(slow.read()).rejects.toThrow();
+    const { value } = await healthy.read();
+    expect(new TextDecoder().decode(value)).toContain('next message');
+    expect((await open(room, headers)).status).toBe(200);
+  });
   test('stream opening requests have an account budget before ownership reads', async () => {
     const auth = { Authorization: bearer('stream-rate-fixture') };
     const first = await open('/stream/missing', auth);

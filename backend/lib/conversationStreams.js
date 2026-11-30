@@ -1,5 +1,6 @@
 const streams = new Map();
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 
 function validateExpiry(user) {
   const expiresAt = user.exp * 1000;
@@ -82,11 +83,17 @@ function send(id, event, data) {
   const clients = streams.get(id);
   if (!clients) return;
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const payloadBytes = Buffer.byteLength(payload);
   for (const client of clients) {
     if (!client.ready || client.revoked) continue;
     // Check at emission too: an overdue timer must not leak post-expiry data.
     if (client.expiresAt <= Date.now() || client.res.destroyed || client.res.writableEnded) {
       client.res.end();
+      continue;
+    }
+    if (client.res.writableLength + payloadBytes > MAX_BUFFERED_BYTES) {
+      client.cleanup();
+      client.res.destroy();
       continue;
     }
     client.res.write(payload);

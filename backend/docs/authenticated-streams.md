@@ -43,7 +43,10 @@ token for the same account does not reset either budget. Excess attempts return
 429. Idempotent cleanup releases capacity on disconnect, errors, expiry,
 ownership failure, and deletion (including pending connections). The route uses
 `createConcurrentStreamLimit({ maximum: 5 })` after authentication and the
-account request limiter; it no longer keeps a second process-local count.
+account request limiter. Before writing an event, the server checks the queued
+bytes plus the size of the next frame. It disconnects any stream that would
+exceed 4 MiB and releases its reservation. Other streams continue receiving
+events.
 
 Set `REDIS_URL` and `RATE_LIMIT_REDIS_REQUIRED=true` for multiple replicas.
 Request counters and stream reservations then share the existing Redis store;
@@ -55,7 +58,9 @@ The existing helper expires abandoned reservations using their JWT expiry and
 an eight-day Redis key TTL; it does not implement short renewable leases.
 Failed release or process loss can retain slots until expiration. Redis reset
 or key expiry can discard reservations, so this is not durable admission state.
-Shared capacity does not add cross-replica event delivery or deletion revocation.
+Run one replica or route each conversation's streams, messages, and deletions
+to the same replica. Redis shares admission limits across replicas. Event
+delivery and deletion revocation stay on the serving process.
 Keep `CORS_ALLOWED_ORIGINS` set to the exact deployed chat origin(s), as required
 by the security deployment guide; this change selects no new deployment origin.
 
@@ -86,7 +91,8 @@ these two changes; the integration limits in `conversation-ownership.md` apply.
 connections, verified account JWTs and isolated persistence/queue fixtures.
 Coverage includes anonymous/shared-key/query-key/invalid-token denial, foreign
 and legacy IDs, owner-only payloads, token expiry, retry after failed child
-cleanup, and deletion racing a pending ownership lookup.
+cleanup, deletion racing a pending ownership lookup, and output buffer
+overflow releasing a stream slot while other streams receive the event.
 
 From `backend`, run the cross-process integration against disposable loopback
 Redis with `STREAM_LIMIT_REDIS_URL=redis://127.0.0.1:PORT node --test __tests__/streamSharedCapacity.test.js`.
