@@ -133,3 +133,49 @@ test('collection pagination refuses a repeated cursor and surfaces later HTTP fa
     : new Response('{"error":"page failed"}', { status: 500 }) });
   await assert.rejects(failing.request('GET', '/conversations'), /page failed/);
 });
+
+test('a conversation reader yields pages and retries the same cursor after throttling', async () => {
+  const { createAccountClient } = await import('./src/accountClient.mjs');
+  const calls = [];
+  const pages = [
+    new Response('[{"id":"first"}]', { headers: { 'X-Next-Cursor': 'page-2' } }),
+    new Response('{"error":"rate limited"}', { status: 429, headers: { 'Retry-After': '2' } }),
+    new Response('[]', { headers: { 'X-Next-Cursor': 'page-3' } }),
+    new Response('[{"id":"last"}]'),
+  ];
+  const client = createAccountClient({ fetchImpl: async url => {
+    calls.push(url);
+    return pages.shift();
+  } });
+  client.setToken('alice');
+  const next = client.collectionPages('/conversations?limit=50');
+
+  assert.deepEqual(await next(), [{ id: 'first' }]);
+  assert.equal(calls.length, 1);
+  await assert.rejects(next(), error => error.status === 429 && error.retryAfter === 2);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await next(), []);
+  assert.deepEqual(await next(), [{ id: 'last' }]);
+  assert.equal(await next(), null);
+  assert.deepEqual(calls, [
+    '/conversations?limit=50',
+    '/conversations?limit=50&cursor=page-2',
+    '/conversations?limit=50&cursor=page-2',
+    '/conversations?limit=50&cursor=page-3',
+  ]);
+});
+
+test('a paused conversation reader cannot resume across an account change', async () => {
+  const { createAccountClient } = await import('./src/accountClient.mjs');
+  let calls = 0;
+  const client = createAccountClient({ fetchImpl: async () => {
+    calls++;
+    return new Response('[{"id":"alice-private"}]', { headers: { 'X-Next-Cursor': 'alice-cursor' } });
+  } });
+  client.setToken('alice');
+  const next = client.collectionPages('/conversations');
+  await next();
+  client.setToken('bob');
+  await assert.rejects(next(), /Account changed/);
+  assert.equal(calls, 1);
+});

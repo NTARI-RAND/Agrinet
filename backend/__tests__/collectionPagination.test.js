@@ -128,6 +128,7 @@ describe('bounded collection HTTP responses', () => {
     expect(result.status).toBe(200);
     expect(result.headers['access-control-expose-headers']).toContain('X-Next-Cursor');
     expect(result.headers['access-control-expose-headers']).toContain('X-Pagination');
+    expect(result.headers['access-control-expose-headers']).toContain('Retry-After');
     expect(JSON.stringify(result.body)).not.toContain('private@example.invalid');
   });
 

@@ -27,14 +27,12 @@ Pagination metadata is carried in response headers:
   continuation header is absent.
 - `Cache-Control: private, no-store` prevents shared caching.
 
-The approved browser origin can read these headers through CORS. Existing
-clients outside this repository must be updated to follow the header;
-otherwise they see only the first bounded page. The bundled chat account
-client follows array pages, including empty pages, preserves filters and
-credentials, and rejects account changes or later-page errors instead of
-returning a partial old-account list. It still accumulates the full list in
-browser memory, as before; this PR bounds individual server responses and
-does not introduce a lazy-loading sidebar.
+The approved browser origin can read these headers and `Retry-After` through
+CORS. External clients must follow the cursor to read beyond the first page.
+The chat sidebar shows each conversation page as it arrives, even when a
+later request is throttled. The user can resume from the paused cursor after
+the server's retry interval. Empty pages still advance the cursor. Changing
+accounts clears the list and cancels the old account's pagination.
 
 Cursors encrypt and authenticate DynamoDB continuation keys using AES-GCM
 with a key derived from the existing `JWT_SECRET`. They expire after one
