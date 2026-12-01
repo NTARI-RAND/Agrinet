@@ -99,13 +99,12 @@ describe('production conversation SSE boundary', () => {
     expect(chunk).not.toContain('Bobs secret');
     const deletion = await fetch(base + '/conversations/mine', { method: 'DELETE', headers: { Authorization: bearer('alice') } });
     expect(deletion.status).toBe(204);
-    expect((await reader.read()).done).toBe(true);
+    await expect(reader.read()).rejects.toMatchObject({ name: 'TypeError' });
   });
   test('a connection closes when its account token expires', async () => {
     const response = await open('/stream/mine', { Authorization: `Bearer ${jwt.sign({ userId: 'alice', exp: Math.ceil(Date.now() / 1000) + 1 }, process.env.JWT_SECRET)}` });
     expect(response.status).toBe(200);
-    const read = await response.body.getReader().read();
-    expect(read.done).toBe(true);
+    await expect(response.body.getReader().read()).rejects.toMatchObject({ name: 'TypeError' });
     expect((await open('/stream/mine', { Authorization: bearer('alice', -1) })).status).toBe(401);
   });
 
@@ -122,7 +121,7 @@ describe('production conversation SSE boundary', () => {
     const retry = await fetch(base + '/conversations/mine', { method: 'DELETE', headers: { Authorization: bearer('alice') } });
     expect(retry.status).toBe(204);
     expect(mockConversations.has('mine')).toBe(false);
-    expect((await reader.read()).done).toBe(true);
+    await expect(reader.read()).rejects.toMatchObject({ name: 'TypeError' });
   });
 
   test('deletion revokes a stream whose ownership lookup is still in flight', async () => {
@@ -200,6 +199,38 @@ describe('production conversation SSE boundary', () => {
     expect(new TextDecoder().decode(value)).toContain('next message');
     expect((await open(room, headers)).status).toBe(200);
   });
+  test.each(['token expiry', 'committed deletion', 'event after expiry'])(
+    '%s disconnects a ready stream with buffered output',
+    async reason => {
+      const expiresAt = Math.ceil(Date.now() / 1000) + (reason === 'token expiry' ? 1 : 60);
+      const token = jwt.sign({ userId: 'alice', exp: expiresAt }, process.env.JWT_SECRET);
+      server.prependOnceListener('request', (_req, res) => {
+        // Model queued output without depending on socket timing.
+        Object.defineProperty(res, 'writableLength', { value: 1 });
+      });
+      const response = await open('/stream/mine', { Authorization: `Bearer ${token}` });
+      expect(response.status).toBe(200);
+      const reader = response.body.getReader();
+
+      if (reason === 'committed deletion') {
+        const deletion = await fetch(base + '/conversations/mine', {
+          method: 'DELETE',
+          headers: { Authorization: bearer('alice') },
+        });
+        expect(deletion.status).toBe(204);
+      } else if (reason === 'event after expiry') {
+        // Exercise the emission guard before the expiry timer can run.
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(expiresAt * 1000);
+        try {
+          global.emitMessage('mine', { content: 'post-expiry message' });
+        } finally {
+          clock.mockRestore();
+        }
+      }
+
+      await expect(reader.read()).rejects.toMatchObject({ name: 'TypeError' });
+    },
+  );
   test('stream opening requests have an account budget before ownership reads', async () => {
     const auth = { Authorization: bearer('stream-rate-fixture') };
     const first = await open('/stream/missing', auth);

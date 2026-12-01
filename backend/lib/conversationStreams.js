@@ -27,7 +27,7 @@ function register(id, expiresAt, res) {
     const remaining = expiresAt - Date.now();
     if (remaining <= 0) {
       cleanup();
-      if (client.ready) res.end();
+      if (client.ready) res.destroy();
       else res.status(401).json({ error: 'Expiring account token required' });
     }
     else timer = setTimeout(expire, Math.min(remaining, MAX_TIMER_MS));
@@ -85,13 +85,9 @@ function send(id, event, data) {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const payloadBytes = Buffer.byteLength(payload);
   for (const client of clients) {
-    if (!client.ready || client.revoked) continue;
+    if (!client.ready || client.revoked || client.res.destroyed || client.res.writableEnded) continue;
     // Check at emission too: an overdue timer must not leak post-expiry data.
-    if (client.expiresAt <= Date.now() || client.res.destroyed || client.res.writableEnded) {
-      client.res.end();
-      continue;
-    }
-    if (client.res.writableLength + payloadBytes > MAX_BUFFERED_BYTES) {
+    if (client.expiresAt <= Date.now() || client.res.writableLength + payloadBytes > MAX_BUFFERED_BYTES) {
       client.cleanup();
       client.res.destroy();
       continue;
@@ -106,7 +102,7 @@ function close(id) {
   for (const client of clients) {
     client.revoked = true;
     client.cleanup();
-    if (client.ready) client.res.end();
+    if (client.ready) client.res.destroy();
     else client.res.status(404).json({ error: 'Not found' });
   }
   streams.delete(id);
