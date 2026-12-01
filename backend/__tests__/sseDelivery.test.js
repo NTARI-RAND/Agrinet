@@ -13,8 +13,9 @@ function streamResponse(frames) {
   res.status = () => res;
   res.set = () => res;
   res.flushHeaders = () => {};
+  res.writableLength = 0;
   res.write = frame => frames.push(frame);
-  res.end = () => { res.writableEnded = true; res.emit('close'); };
+  res.destroy = () => { res.destroyed = true; res.emit('close'); };
   return res;
 }
 

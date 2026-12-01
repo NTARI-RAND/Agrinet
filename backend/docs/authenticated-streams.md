@@ -43,10 +43,11 @@ token for the same account does not reset either budget. Excess attempts return
 429. Idempotent cleanup releases capacity on disconnect, errors, expiry,
 ownership failure, and deletion (including pending connections). The route uses
 `createConcurrentStreamLimit({ maximum: 5 })` after authentication and the
-account request limiter. Before writing an event, the server checks the queued
-bytes plus the size of the next frame. It disconnects any stream that would
-exceed 4 MiB and releases its reservation. Other streams continue receiving
-events.
+account request limiter. Token expiry and committed conversation deletion close
+open stream sockets immediately so queued output cannot delay cleanup. Before
+writing an event, the server checks the queued bytes plus the size of the next
+frame. It disconnects any stream that would exceed 4 MiB and releases its
+reservation. Other streams continue receiving events.
 
 Set `REDIS_URL` and `RATE_LIMIT_REDIS_REQUIRED=true` for multiple replicas.
 Request counters and stream reservations then share the existing Redis store;
