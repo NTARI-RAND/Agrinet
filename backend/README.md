@@ -6,7 +6,7 @@ This backend powers Agrinet services using Node.js, Express, AWS DynamoDB, and S
 
 - Runtime: Node.js + Express
 - Data: AWS DynamoDB (DocumentClient)
-- Streaming: SSE (`/events`, `/stream/:conversationId`)
+- Streaming: authenticated SSE (`/stream/:conversationId`)
 - Auth: JWT middleware; API Key support for some endpoints
 - Queues: BullMQ for SMS and background jobs
 - Uploads: Files stored under `backend/uploads` served at `/uploads`
@@ -59,7 +59,7 @@ These settings allow the backend services to connect to Redis for queue manageme
 Main mounts (see `server.js`):
 - `/health` – health check
 - `/uploads/*` – static uploads
-- `/events` – SSE broadcast channel
+- `/events` – retired global feed, returns HTTP 410
 - `/stream/:conversationId` – SSE per‑conversation stream
 
 Domain routes (when not in minimal mode):
@@ -121,13 +121,12 @@ Server emitters (global):
   - Writes item to `Transactions`
   - Writes `Notifications` item for buyer
   - Enqueues a “ping” job
-  - May broadcast SSE events
 
 ## Security & Auth
 
-- CORS: restricted to `https://www.ntari.org`
+- CORS: uses `CORS_ALLOWED_ORIGINS`
 - JWT: middleware enforces authorization on protected routes
-- API Key for SSE: the Chat UI passes an API key as `x-api-key` query parameter for SSE requests; the server accepts `x-api-key` (and also `api_key` for backward compatibility) on `/events` and `[...]`
+- SSE requires an owner’s account token in the `Authorization: Bearer <token>` header. See [authenticated streams](docs/authenticated-streams.md) for the stream contract.
 
 ## Jobs & SMS
 

@@ -14,7 +14,7 @@ ilo insa ni li pana e wawa tawa nasin Agrinet. ona li awen e sona, li pana e tok
 
 - ilo pali: "Node.js" e "Express"
 - poki sona: "MariaDB" anu "MySQL", lon ma sina taso ("local-first")
-- toki pi tenpo ni: nasin "SSE" lon `/events` e `/stream/:conversationId`
+- ilo li pana e toki pi tenpo ni lon nasin SSE `/stream/:conversationId`. nasin `/events` li pini. ona li pana e nanpa HTTP 410.
 - lupa pi ken: "JWT". lupa ante li kepeken "API Key".
 - linja pali: "BullMQ" tawa toki SMS e pali pi tenpo suli
 - lipu jan: ona li awen lon `backend/uploads`, li kama lon `/uploads`
@@ -47,7 +47,7 @@ kepeken "Docker": `docker compose up --build`. ilo li pali lon lupa nanpa 5000.
 ## awen pona
 
 - "CORS": `https://www.ntari.org` taso li ken.
-- "JWT" li awen e nasin mute. tawa "SSE", ilo li wile e "API Key" lon `x-api-key`.
+- nasin SSE li wile e sitelen JWT pi jan pi toki ni lon `Authorization: Bearer <token>`.
 
 ## o pali kepeken mi!
 

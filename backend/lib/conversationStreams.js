@@ -82,12 +82,11 @@ async function readOwnership(client, id, ownerId) {
 function send(id, event, data) {
   const clients = streams.get(id);
   if (!clients) return;
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  const payloadBytes = Buffer.byteLength(payload);
+  const payload = Buffer.from(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   for (const client of clients) {
     if (!client.ready || client.revoked || client.res.destroyed || client.res.writableEnded) continue;
     // Check at emission too: an overdue timer must not leak post-expiry data.
-    if (client.expiresAt <= Date.now() || client.res.writableLength + payloadBytes > MAX_BUFFERED_BYTES) {
+    if (client.expiresAt <= Date.now() || client.res.writableLength + payload.length > MAX_BUFFERED_BYTES) {
       client.cleanup();
       client.res.destroy();
       continue;

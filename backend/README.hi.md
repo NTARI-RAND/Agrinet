@@ -13,7 +13,7 @@
 
 - रनटाइम: Node.js + Express
 - डेटाबेस: MariaDB / MySQL (लोकल-फ़र्स्ट आर्किटेक्चर)
-- स्ट्रीमिंग: SSE (`/events`, `/stream/:conversationId`)
+- खाते के प्रमाणीकरण के साथ SSE स्ट्रीमिंग (`/stream/:conversationId`)
 - प्रमाणीकरण (Auth): JWT मिडलवेयर; कुछ एंडपॉइंट्स के लिए API Key समर्थन
 - क्यू (Queues): SMS और बैकग्राउंड जॉब्स के लिए BullMQ
 - अपलोड: फ़ाइलें `backend/uploads` के अंतर्गत संग्रहीत होती हैं और `/uploads` पर सर्व की जाती हैं
@@ -65,7 +65,7 @@ redis:
 मुख्य माउंट्स (`server.js` देखें):
 - `/health` – हेल्थ चेक
 - `/uploads/*` – स्टैटिक अपलोड
-- `/events` – SSE ब्रॉडकास्ट चैनल
+- `/events` – बंद किया गया सार्वजनिक फ़ीड, HTTP 410 लौटाता है
 - `/stream/:conversationId` – प्रति-वार्तालाप SSE स्ट्रीम
 
 डोमेन रूट्स (जब मिनिमल मोड में न हो):
@@ -102,7 +102,7 @@ redis:
 
 - CORS: `https://www.ntari.org` तक सीमित
 - JWT: मिडलवेयर संरक्षित रूट्स पर प्राधिकरण (authorization) लागू करता है
-- SSE के लिए API Key: Chat UI SSE अनुरोधों के लिए `x-api-key` क्वेरी पैरामीटर के रूप में एक API key पास करता है; सर्वर `/events` और `[...]` पर `x-api-key` (और बैकवर्ड कम्पैटिबिलिटी के लिए `api_key` भी) स्वीकार करता है
+- SSE स्ट्रीम के लिए बातचीत के मालिक के खाते का टोकन `Authorization: Bearer <token>` हेडर में भेजें।
 
 ## जॉब्स और SMS
 
