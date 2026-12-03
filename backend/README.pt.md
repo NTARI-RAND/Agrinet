@@ -12,7 +12,7 @@ Este backend alimenta os serviços da Agrinet usando Node.js, Express e Server-S
 
 - Runtime: Node.js + Express
 - Banco de dados: MariaDB / MySQL (arquitetura local-first)
-- Streaming: SSE (`/events`, `/stream/:conversationId`)
+- Transmissão por SSE autenticado (`/stream/:conversationId`)
 - Autenticação: middleware JWT; suporte a API Key em alguns endpoints
 - Filas: BullMQ para SMS e jobs em segundo plano
 - Uploads: arquivos armazenados em `backend/uploads` e servidos em `/uploads`
@@ -64,7 +64,7 @@ Essas configurações permitem que os serviços do backend se conectem ao Redis 
 Montagens principais (veja `server.js`):
 - `/health` – verificação de saúde (health check)
 - `/uploads/*` – uploads estáticos
-- `/events` – canal de broadcast SSE
+- `/events` – transmissão global desativada, retorna HTTP 410
 - `/stream/:conversationId` – stream SSE por conversa
 
 Rotas de domínio (quando não estiver em modo mínimo):
@@ -101,7 +101,7 @@ Emissores do servidor (globais):
 
 - CORS: restrito a `https://www.ntari.org`
 - JWT: o middleware impõe autorização nas rotas protegidas
-- API Key para SSE: a interface de Chat envia uma API key como parâmetro de query `x-api-key` nas requisições SSE; o servidor aceita `x-api-key` (e também `api_key` para compatibilidade retroativa) em `/events` e `[...]`
+- O fluxo SSE exige o token da conta proprietária da conversa no cabeçalho `Authorization: Bearer <token>`.
 
 ## Jobs e SMS
 
