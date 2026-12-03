@@ -70,9 +70,9 @@ by the security deployment guide; this change selects no new deployment origin.
 Native EventSource cannot attach Authorization headers. The chat adapter now
 uses streaming fetch and keeps the subset ChatWindow uses: add/remove event
 listeners and `close()`. It parses UTF-8 SSE token/message frames across chunk
-and CRLF boundaries. It retries transient network disconnects after one second,
-with fresh account authorization, and stops on failed HTTP authorization or an
-invalid content type. There is no replay guarantee or Last-Event-ID contract.
+and CRLF boundaries. It retries transient network disconnects after one second
+with fresh account authorization. An HTTP error or an invalid content type
+closes the stream. There is no replay guarantee or Last-Event-ID contract.
 Buffering has a defensive 1 MiB text limit; oversized responses are cancelled
 and stop permanently rather than entering a reconnect loop.
 

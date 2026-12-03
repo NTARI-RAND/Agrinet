@@ -184,20 +184,40 @@ describe('production conversation SSE boundary', () => {
     const headers = { Authorization: bearer('buffer-limit-owner') };
     const room = '/stream/buffer-limit-room';
     mockConversations.set('buffer-limit-room', { id: 'buffer-limit-room', ownerId: 'buffer-limit-owner' });
-    const healthy = (await open(room, headers)).body.getReader();
-    for (let i = 0; i < 3; i++) expect((await open(room, headers)).status).toBe(200);
     server.prependOnceListener('request', (_req, res) => {
       // Model an already-buffered response without depending on socket timing.
       Object.defineProperty(res, 'writableLength', { value: 4 * 1024 * 1024 });
     });
     const slow = (await open(room, headers)).body.getReader();
+    const healthy = (await open(room, headers)).body.getReader();
+    for (let i = 0; i < 3; i++) expect((await open(room, headers)).status).toBe(200);
     expect((await open(room, headers)).status).toBe(429);
 
     global.emitMessage('buffer-limit-room', { content: 'next message' });
-    await expect(slow.read()).rejects.toThrow();
+    await expect(slow.read()).rejects.toMatchObject({ name: 'TypeError' });
     const { value } = await healthy.read();
     expect(new TextDecoder().decode(value)).toContain('next message');
     expect((await open(room, headers)).status).toBe(200);
+  });
+  test('queued stream output counts UTF-8 bytes', async () => {
+    let output;
+    server.prependOnceListener('request', (_req, res) => { output = res; });
+    const response = await open('/stream/mine', { Authorization: bearer('alice') });
+    expect(response.status).toBe(200);
+
+    const socket = output.socket;
+    socket.cork();
+    try {
+      const before = output.writableLength;
+      global.emitMessage('mine', { content: 'abc' });
+      const afterAscii = output.writableLength;
+      global.emitMessage('mine', { content: 'こんにちは' });
+      const afterJapanese = output.writableLength;
+      // Both HTTP chunks have two hexadecimal length digits, so overhead is equal.
+      expect(afterJapanese - afterAscii).toBe(afterAscii - before + 12);
+    } finally {
+      socket.uncork();
+    }
   });
   test.each(['token expiry', 'committed deletion', 'event after expiry'])(
     '%s disconnects a ready stream with buffered output',

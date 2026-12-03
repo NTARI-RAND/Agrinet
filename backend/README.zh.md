@@ -11,7 +11,7 @@
 
 - 运行时：Node.js + Express
 - 数据库：MariaDB / MySQL（本地优先架构）
-- 流式传输：SSE（`/events`、`/stream/:conversationId`）
+- 需要账户认证的 SSE 流式传输（`/stream/:conversationId`）
 - 认证：JWT 中间件；部分端点支持 API Key
 - 队列：使用 BullMQ 处理短信和后台任务
 - 上传：文件存储在 `backend/uploads` 目录下，通过 `/uploads` 提供访问
@@ -63,7 +63,7 @@ redis:
 主要挂载点（参见 `server.js`）：
 - `/health` – 健康检查
 - `/uploads/*` – 静态上传文件
-- `/events` – SSE 广播通道
+- `/events` – 已停用的全局广播，返回 HTTP 410
 - `/stream/:conversationId` – 按会话划分的 SSE 流
 
 业务域路由（非最小模式下）：
@@ -100,7 +100,7 @@ redis:
 
 - CORS：仅限 `https://www.ntari.org`
 - JWT：中间件对受保护路由强制执行授权
-- SSE 的 API Key：聊天 UI 在 SSE 请求中通过 `x-api-key` 查询参数传递 API Key；服务端在 `/events` 和 `[...]` 上接受 `x-api-key`（为向后兼容也接受 `api_key`）
+- SSE 流要求在 `Authorization: Bearer <token>` 请求头中提供对话所属账户的令牌。
 
 ## 任务与短信
 

@@ -14,7 +14,7 @@ function streamResponse(frames) {
   res.set = () => res;
   res.flushHeaders = () => {};
   res.writableLength = 0;
-  res.write = frame => frames.push(frame);
+  res.write = frame => frames.push(frame.toString('utf8'));
   res.destroy = () => { res.destroyed = true; res.emit('close'); };
   return res;
 }
