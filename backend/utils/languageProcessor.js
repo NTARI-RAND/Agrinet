@@ -1,26 +1,9 @@
-let franc;
-try {
-  ({ franc } = require('franc'));
-} catch (e) {
-  franc = () => 'eng';
-}
-
-// Basic keyword translations for local languages
-const translations = {
-  swa: { bei: 'price', msaada: 'help', hali: 'weather' },
-};
+// SMS commands are often too short for reliable language detection.
+// Translate only the command, leaving crop names and other arguments intact.
+const commands = new Map([['bei', 'price'], ['msaada', 'help'], ['hali', 'weather']]);
 
 function normalize(text) {
-  let cleaned = text.trim().toLowerCase();
-  const lang = franc(cleaned, { minLength: 3 });
-  const map = translations[lang];
-  if (map) {
-    Object.entries(map).forEach(([local, eng]) => {
-      const regex = new RegExp(`\\b${local}\\b`, 'g');
-      cleaned = cleaned.replace(regex, eng);
-    });
-  }
-  return cleaned;
+  return text.trim().toLowerCase().replace(/^\S+/, command => commands.get(command) ?? command);
 }
 
 module.exports = { normalize };

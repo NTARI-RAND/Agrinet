@@ -101,3 +101,26 @@ test('storage failures and damaged saved data surface instead of claiming a save
   assert.throws(() => saveLocalPlan(unavailable, plan), /storage unavailable/);
   assert.throws(() => loadLocalPlan(unavailable), /valid garden plan/i);
 });
+
+test('checks vertical neighbors and excludes both diagonal directions', () => {
+  const plan = createPlan(2, 2, '2026-03-01');
+  assert.deepEqual(analyzePlan({ ...plan, layout: [['tomato', null], ['carrot', null]] }).conflicts,
+    [{ first: [0, 0], second: [1, 0], crops: ['tomato', 'carrot'] }]);
+  for (const layout of [[['basil', null], [null, 'lettuce']], [[null, 'basil'], ['lettuce', null]]]) {
+    assert.deepEqual(analyzePlan({ ...plan, layout }).conflicts, []);
+  }
+});
+
+test('reports import size and dimension violations before replacing a bed', () => {
+  const plan = createPlan(1, 1, '2026-03-01');
+  assert.throws(() => parsePlan(JSON.stringify({ ...plan, padding: 'x'.repeat(32768) })), /too large/i);
+  for (const layout of [[[]], Array.from({ length: 9 }, () => [null])]) {
+    assert.throws(() => parsePlan(JSON.stringify({ ...plan, layout })), /dimensions/i);
+  }
+});
+
+test('a planted bed requires replacement confirmation even while its date is invalid', () => {
+  const { hasPlantedSquares } = require('../lib/gardenPlanner');
+  assert.equal(hasPlantedSquares({ layout: [[null, 'tomato']], startDate: '' }), true);
+  assert.equal(hasPlantedSquares({ layout: [[null]], startDate: '' }), false);
+});

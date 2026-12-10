@@ -38,9 +38,7 @@ test('attachment names cannot overwrite files outside uploads', async (t) => {
     },
   });
   const storedPath = path.join(__dirname, '..', msg.file.path);
-  if (path.dirname(storedPath) === path.join(__dirname, '../uploads')) {
-    t.after(() => fs.rmSync(storedPath, { force: true }));
-  }
+  t.after(() => fs.rmSync(storedPath, { force: true }));
 
   assert.strictEqual(fs.readFileSync(target, 'utf8'), 'keep existing content');
   assert.strictEqual(path.dirname(storedPath), path.join(__dirname, '../uploads'));
@@ -76,9 +74,21 @@ for (const targetExists of [true, false]) {
     let destination;
     let persisted = false;
     t.after(() => {
-      if (destination) fs.unlinkSync(destination);
-      fs.rmSync(directory, { recursive: true, force: true });
+      try {
+        if (destination) fs.rmSync(destination, { force: true });
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
     });
+    try {
+      fs.symlinkSync(outside, path.join(directory, 'probe'));
+    } catch (error) {
+      if (['EPERM', 'EACCES'].includes(error.code)) {
+        t.skip('symlinks not permitted here');
+        return;
+      }
+      throw error;
+    }
     Message.setDocClient({ put: () => ({ promise: async () => { persisted = true; } }) });
     const writeFileSync = fs.writeFileSync;
     // Simulate a pre-existing destination link, then perform the real write.
