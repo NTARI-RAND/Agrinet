@@ -81,11 +81,13 @@ async function deliverMessage(req) {
     } else {
       const historyMessages = await Message.listMessages(conversationId);
       const MAX_HISTORY_MESSAGES = 20;
-      const recentMessages = historyMessages.slice(-MAX_HISTORY_MESSAGES);
+      // The responder appends the current turn, even if the history read hasn't seen it yet.
+      const recentMessages = historyMessages.filter(message => message.id !== msg.id)
+        .slice(-(MAX_HISTORY_MESSAGES - 1));
       const chatHistory = recentMessages.map((m) => {
         const sender = String(m.from || '').toLowerCase();
         return {
-          role: sender === 'ai' || sender === 'assistant' ? 'assistant' : 'user',
+          role: ['ai', 'assistant', 'agrinet'].includes(sender) ? 'assistant' : 'user',
           content: m.content || '',
         };
       });
@@ -122,6 +124,7 @@ exports.sendMessage = async (req, res) => {
     return res.status(201).json(await deliverMessage(req));
   }
   const result = await retrySafeMessage.send(req, () => deliverMessage(req));
+  if (result.receiptUnrecorded) res.set('Idempotency-Status', 'unrecorded');
   return res.status(result.status).json(result.body);
 };
 

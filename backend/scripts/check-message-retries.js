@@ -3,7 +3,7 @@ const path = require('node:path');
 const { fork } = require('node:child_process');
 const { once } = require('node:events');
 const { randomUUID } = require('node:crypto');
-const { DynamoDBClient, CreateTableCommand, DeleteTableCommand, ScanCommand } = require('@aws-sdk/client-dynamodb');
+const { DynamoDBClient, CreateTableCommand, DeleteTableCommand, PutItemCommand, ScanCommand } = require('@aws-sdk/client-dynamodb');
 const jwt = require('../utils/jwt');
 
 async function main() {
@@ -15,19 +15,20 @@ async function main() {
     credentials: { accessKeyId: 'local', secretAccessKey: 'local' } });
   const suffix = randomUUID();
   const messages = `RetryMessages-${suffix}`;
+  const conversations = 'RetryConversations-' + suffix;
   const receipts = `RetrySends-${suffix}`;
   const created = [];
   const workers = [];
   const secret = 'local-integration-secret';
   const apiKey = 'local-integration-api-key';
-  const apiCaller = process.argv.includes('--api-key');
   const payload = { from: 'user', to: 'ai', content: 'When should I plant?', type: 'text' };
 
   async function worker(hold) {
     const child = fork(path.join(__dirname, '../test-support/message-retry-worker.js'), [], {
       env: { ...process.env, DYNAMODB_ENDPOINT: endpoint, AWS_REGION: 'us-east-1',
         AWS_ACCESS_KEY_ID: 'local', AWS_SECRET_ACCESS_KEY: 'local', JWT_SECRET: secret, API_KEY: apiKey,
-        MESSAGE_TABLE_NAME: messages, MESSAGE_SEND_TABLE_NAME: receipts, TEST_HOLD_AI: String(hold) },
+        MESSAGE_TABLE_NAME: messages, MESSAGE_SEND_TABLE_NAME: receipts,
+        CONVERSATION_TABLE_NAME: conversations, MESSAGE_SEND_FINGERPRINT_SECRET: secret, TEST_HOLD_AI: String(hold) },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
     const state = { child, ai: 0 };
@@ -45,7 +46,7 @@ async function main() {
     return state;
   }
 
-  async function send(target, { key = 'send-1', conversation = 'conversation-1', body = payload } = {}) {
+  async function send(target, { key = 'send-1', conversation = 'conversation-1', body = payload, apiCaller = false } = {}) {
     const response = await fetch(`${target.url}/messages/${conversation}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key,
         ...(apiCaller ? { 'X-API-Key': apiKey }
@@ -71,7 +72,7 @@ async function main() {
   }
 
   try {
-    for (const [name, composite] of [[messages, true], [receipts, false]]) {
+    for (const [name, composite] of [[messages, true], [receipts, false], [conversations, false]]) {
       await client.send(new CreateTableCommand({ TableName: name, BillingMode: 'PAY_PER_REQUEST',
         AttributeDefinitions: composite ? [{ AttributeName: 'conversationId', AttributeType: 'S' }, { AttributeName: 'id', AttributeType: 'S' }]
           : [{ AttributeName: 'id', AttributeType: 'S' }],
@@ -80,8 +81,14 @@ async function main() {
       }));
       created.push(name);
     }
+    for (const id of ['conversation-1', 'crash-conversation']) {
+      await client.send(new PutItemCommand({
+        TableName: conversations, Item: { id: { S: id }, ownerId: { S: 'local-grower' } },
+      }));
+    }
     const firstWorker = await worker(true);
     const secondWorker = await worker(false);
+    assert.equal((await send(secondWorker, { apiCaller: true })).status, 401);
     const first = send(firstWorker);
     await waitForAI(firstWorker);
     const racing = await Promise.all(Array.from({ length: 8 }, () => send(secondWorker)));
@@ -96,6 +103,12 @@ async function main() {
     assert.deepEqual(await send(restarted), original);
     const rows = await client.send(new ScanCommand({ TableName: messages }));
     assert.equal(rows.Count, 2);
+    const savedReceipts = await client.send(new ScanCommand({ TableName: receipts }));
+    assert.equal(savedReceipts.Count, 1);
+    const [saved] = savedReceipts.Items;
+    assert.match(saved.fingerprint.S, /^hmac-sha256:[0-9a-f]{64}$/);
+    assert.ok(Number.isFinite(Date.parse(saved.createdAt.S)));
+    assert.ok(Date.parse(saved.completedAt.S) >= Date.parse(saved.createdAt.S));
     assert.equal(workers.reduce((total, value) => total + value.ai, 0), 1);
     console.log('PASS: real conditional writes serialize two workers; completed response survives a worker restart.');
 

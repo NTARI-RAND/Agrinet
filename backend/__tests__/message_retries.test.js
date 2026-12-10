@@ -4,7 +4,7 @@ const express = require('express');
 const request = require('supertest');
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const jwt = require('../utils/jwt');
 const docClient = require('../lib/dynamodbClient');
 const Message = require('../models/message');
@@ -25,17 +25,25 @@ function memoryDatabase() {
     tables,
     put: params => ({ promise: async () => {
       const rows = table(params.TableName);
-      if (params.ConditionExpression && rows.has(key(params.Item))) throw conditionalError();
+      if (params.TableName === 'MessageSends') {
+        assert.equal(params.ConditionExpression, 'attribute_not_exists(id)');
+        if (rows.has(key(params.Item))) throw conditionalError();
+      }
       rows.set(key(params.Item), clone(params.Item));
       return {};
     } }),
-    get: params => ({ promise: async () => ({ Item: clone(table(params.TableName).get(key(params.Key))) }) }),
+    get: params => ({ promise: async () => {
+      if (params.TableName === 'MessageSends') assert.equal(params.ConsistentRead, true);
+      return { Item: clone(table(params.TableName).get(key(params.Key))) };
+    } }),
     update: params => ({ promise: async () => {
       const row = table(params.TableName).get(key(params.Key));
       const values = params.ExpressionAttributeValues;
+      assert.equal(params.ConditionExpression, '#state = :processing AND fingerprint = :fingerprint');
       if (!row || row.state !== values[':processing'] || row.fingerprint !== values[':fingerprint']) throw conditionalError();
       row.state = values[':complete'];
       row.outcome = clone(values[':outcome']);
+      row.completedAt = values[':completedAt'];
       return {};
     } }),
     query: params => ({ promise: async () => ({ Items: [...table(params.TableName).values()]
@@ -151,7 +159,7 @@ test('invalid keys are rejected before persistence or AI work', async () => {
   assert.equal(aiCalls, 0);
 });
 
-test('parallel JWT retries cannot acquire a second send while the first AI response is running', async () => {
+test('parallel JWT retries cannot acquire a second send while the first AI response is running', { timeout: 5000 }, async () => {
   let started, finish;
   const running = new Promise(resolve => { started = resolve; });
   const release = new Promise(resolve => { finish = resolve; });
@@ -163,8 +171,7 @@ test('parallel JWT retries cannot acquire a second send while the first AI respo
   } } } });
   const first = send().then(response => response);
   await running;
-  const racing = await Promise.all(Array.from({ length: 8 }, () => send()));
-  finish();
+  const racing = await Promise.all(Array.from({ length: 8 }, () => send())).finally(finish);
   const done = await first;
   assert.ok(racing.every(response => response.status === 409 && response.body.code === 'message_send_pending'));
   assert.deepEqual((await send()).body, done.body);
@@ -277,8 +284,9 @@ test('failure to record completion leaves a durable pending receipt instead of r
   docClient.update = () => ({ promise: async () => { throw new Error('receipt update timeout'); } });
   const first = await send();
   const retry = await send();
-  assert.equal(first.status, 503);
-  assert.equal(first.body.code, 'message_send_uncertain');
+  assert.equal(first.status, 201);
+  assert.equal(first.headers['idempotency-status'], 'unrecorded');
+  assert.equal(first.body.message.id, messages()[0].id);
   assert.equal(retry.status, 409);
   assert.equal(retry.body.code, 'message_send_pending');
   assert.equal(messages().length, 2);
@@ -351,4 +359,58 @@ test('browser preflight permits the idempotency header on the existing allowed o
   } finally {
     if (priorMinimal === undefined) delete process.env.MINIMAL_SERVER; else process.env.MINIMAL_SERVER = priorMinimal;
   }
+});
+
+test('new receipts store a keyed fingerprint and record claim and completion times', async () => {
+  const response = await send();
+  assert.equal(response.status, 201);
+  const [receipt] = db.tables.get('MessageSends').values();
+  const guessable = createHash('sha256').update(JSON.stringify({
+    content: payload.content, from: payload.from, to: payload.to, type: payload.type,
+  })).digest('hex');
+  assert.match(receipt.fingerprint, /^hmac-sha256:[a-f0-9]{64}$/);
+  assert.notEqual(receipt.fingerprint.split(':')[1], guessable);
+  assert.ok(Number.isFinite(Date.parse(receipt.createdAt)));
+  assert.ok(Date.parse(receipt.completedAt) >= Date.parse(receipt.createdAt));
+
+  receipt.fingerprint = guessable;
+  const legacy = await send();
+  assert.deepEqual(legacy.body, response.body);
+  assert.equal(aiCalls, 1);
+});
+
+test('a reordered attachment remains the same send but different bytes conflict', async (t) => {
+  const filename = 'same-name.txt';
+  const file = { name: filename, data: 'YWJj', type: 'text/plain' };
+  const body = { from: 'user', type: 'file', file };
+  const first = await send({ body });
+  assert.equal(first.status, 201);
+  t.after(() => fs.rmSync(path.join(__dirname, '..', first.body.message.file.path), { force: true }));
+  assert.deepEqual((await send({ body: { ...body, file: { type: file.type, data: file.data, name: filename } } })).body, first.body);
+  assert.equal((await send({ body: { ...body, file: { ...file, data: 'ZGVm' } } })).status, 409);
+  assert.equal(messages().length, 1);
+});
+
+test('the OpenAI request includes prior Agrinet answers and exactly one current user turn', async () => {
+  const history = [];
+  setClient({ chat: { completions: { create: async ({ messages: turns }) => {
+    history.push(...turns);
+    return (async function* () { yield { choices: [{ delta: { content: 'Reply' } }] }; })();
+  } } } });
+  await Message.sendMessage('conversation-1', { from: 'agrinet', content: 'Earlier Agrinet answer' });
+  assert.equal((await send()).status, 201);
+  assert.deepEqual(history, [
+    { role: 'assistant', content: 'Earlier Agrinet answer' },
+    { role: 'user', content: payload.content },
+  ]);
+});
+
+test('receipt failure logs a correlation ID without payloads, headers, or raw error text', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  docClient.put = () => ({ promise: async () => { throw new Error('private detail from storage'); } });
+  assert.equal((await send()).status, 503);
+  assert.equal(log.mock.callCount(), 1);
+  const diagnostic = JSON.stringify(log.mock.calls[0].arguments);
+  assert.match(diagnostic, /[a-f0-9]{64}/);
+  assert.doesNotMatch(diagnostic, /private detail|When should|send-1|Authorization/);
 });

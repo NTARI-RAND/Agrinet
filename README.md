@@ -119,8 +119,10 @@ console.log(plan.schedule);
 
 The planner validates companion planting, projects growth timelines, and renders an ASCII grid of the garden.
 
-Compare two plans locally with `compareGardenPlans`. Each input accepts the
-same layout, planting date, and season as `planSeason`.
+Use `compareGardenPlans` from Node.js to compare two layouts, planting dates, and
+seasons. The browser planner has no comparison control. Its exported plans lack
+a season, so provide a season for each plan before passing it to this helper.
+The helper rejects incompatible neighbors and identifies which plan is invalid.
 
 ```javascript
 const { compareGardenPlans } = require('./backend/utils/squareFootGardening');
