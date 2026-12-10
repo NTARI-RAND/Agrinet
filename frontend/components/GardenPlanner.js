@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import {
-  CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, previewResize, plantSquare,
+  CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, hasPlantedSquares, previewResize, plantSquare,
   serializePlan, parsePlan, saveLocalPlan, loadLocalPlan,
 } from '../lib/gardenPlanner';
 import { getPlantsPerSquare } from '../../backend/utils/squareFootGardening';
@@ -54,6 +54,11 @@ export default function GardenPlanner() {
     setPendingResize(null);
   }
 
+  function changeDimension(axis, value) {
+    setPendingResize(null);
+    setDimensions(current => ({ ...current, [axis]: value }));
+  }
+
   function applySize(event) {
     event.preventDefault();
     try {
@@ -92,7 +97,7 @@ export default function GardenPlanner() {
     try {
       if (file.size > MAX_PLAN_BYTES) throw new Error('Plan file is too large. Maximum size is 32 KB.');
       const next = parsePlan(await file.text());
-      if (analysis?.occupiedSquares > 0 && !window.confirm('Replace the current bed with this imported plan? Unsaved changes will be lost.')) return;
+      if (hasPlantedSquares(plan) && !window.confirm('Replace the current bed with this imported plan? Unsaved changes will be lost.')) return;
       edit(next);
       setDimensions({ rows: String(next.layout.length), columns: String(next.layout[0].length) });
       setNotice('Plan imported. Save in this browser to keep it after reloading.');
@@ -134,8 +139,8 @@ export default function GardenPlanner() {
           <h2>Your bed</h2>
           <form onSubmit={applySize} className={styles.sizeForm}>
             <div className={styles.dimensions}>
-              <label>Width (ft)<input type="number" min="1" max="8" step="1" required value={dimensions.columns} onChange={e => setDimensions({ ...dimensions, columns: e.target.value })} /></label>
-              <label>Length (ft)<input type="number" min="1" max="8" step="1" required value={dimensions.rows} onChange={e => setDimensions({ ...dimensions, rows: e.target.value })} /></label>
+              <label>Width (ft)<input type="number" min="1" max="8" step="1" required value={dimensions.columns} onChange={e => changeDimension('columns', e.target.value)} /></label>
+              <label>Length (ft)<input type="number" min="1" max="8" step="1" required value={dimensions.rows} onChange={e => changeDimension('rows', e.target.value)} /></label>
             </div>
             <button type="submit" disabled={!analysis}>Resize bed</button>
           </form>
@@ -157,10 +162,10 @@ export default function GardenPlanner() {
           <div className={styles.bedScroll}>
             <div className={styles.bed} role="group" aria-label="Garden bed" style={{ '--columns': plan.layout[0].length }}>
               {plan.layout.flatMap((row, r) => row.map((crop, c) => <button type="button" key={`${r}-${c}`} disabled={!analysis} onClick={() => edit(plantSquare(plan, r, c, selectedCrop))}
-                aria-label={`Row ${r + 1}, column ${c + 1}: ${crop ? cropNames[crop] : 'Empty'}`}
+                aria-label={`Row ${r + 1}, column ${c + 1}: ${crop ? cropNames[crop] : 'Empty'}${conflictSquares.has(`${r},${c}`) ? ', neighbor conflict' : ''}`}
                 className={`${styles.square} ${crop ? styles[crop] : styles.empty} ${conflictSquares.has(`${r},${c}`) ? styles.conflictSquare : ''}`}>
                 {crop ? <><strong>{cropNames[crop][0]}</strong><span>{cropNames[crop]}</span><small>{getPlantsPerSquare(crop)} {getPlantsPerSquare(crop) === 1 ? 'plant' : 'plants'}</small></> : <><span aria-hidden="true">+</span><small>Plant here</small></>}
-                {conflictSquares.has(`${r},${c}`) && <span className={styles.conflictMark} aria-label="Neighbor conflict">!</span>}
+                {conflictSquares.has(`${r},${c}`) && <span className={styles.conflictMark} aria-hidden="true">!</span>}
               </button>))}
             </div>
           </div>

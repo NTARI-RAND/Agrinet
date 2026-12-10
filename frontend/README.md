@@ -31,8 +31,7 @@ This is a local planning format, not a federated Plan protocol message.
 Run `npm run test:planner` for dependency-free planner tests, `npm run lint` for
 frontend lint, or `npm test` for planner tests followed by a production build.
 
-Design context: [Agrinet's local-growing purpose (Slack, October 19, 2026)](https://ntari.slack.com/archives/C0AENHR5KG8/p1792416355639889)
-and [modular planting coordination (Confluence)](https://ntari.atlassian.net/wiki/spaces/Agrinet/pages/6815770).
+The planner helps growers lay out small beds, choose compatible neighbors, and estimate harvest dates. The garden plan stays in the browser and can be exported as JSON.
 The current repository's `CLAUDE.md` and `CONFORMANCE.md` govern implementation;
 older roadmap text does not supersede those invariants.
 
