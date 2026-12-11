@@ -34,8 +34,8 @@ class RedisRateLimitStore {
   async shutdown() {}
 }
 
-function createRequestLimiter({ prefix, windowMs = 60000, limit = 60, message = 'Too many requests' }) {
-  return rateLimit({
+function requestLimitOptions({ prefix, windowMs = 60000, limit = 60, message = 'Too many requests' }) {
+  return {
     windowMs,
     limit,
     standardHeaders: 'draft-8',
@@ -50,17 +50,21 @@ function createRequestLimiter({ prefix, windowMs = 60000, limit = 60, message = 
         : 'ip:' + ipKeyGenerator(req.ip);
     },
     handler: (_req, res) => res.status(429).json({ error: message })
-  });
+  };
+}
+
+function createRequestLimiter(options) {
+  return rateLimit(requestLimitOptions(options));
 }
 
 module.exports = {
+  requestLimitOptions,
   createRequestLimiter,
   getRedisClient: () => redis,
   apiRateLimit: createRequestLimiter({ prefix: 'agrinet:api', limit: 120 }),
   userWriteRateLimit: createRequestLimiter({ prefix: 'agrinet:user-write', limit: 20, message: 'Too many user-management requests' }),
   locationRateLimit: createRequestLimiter({ prefix: 'agrinet:location', limit: 30, message: 'Too many location requests' }),
   chatRateLimit: createRequestLimiter({ prefix: 'agrinet:chat', limit: 60, message: 'Too many chat requests' }),
-  streamRateLimit: createRequestLimiter({ prefix: 'agrinet:stream', limit: 20, message: 'Too many stream requests' }),
   federationAttemptRateLimit: createRequestLimiter({ prefix: 'agrinet:federation-attempt', limit: 20, message: 'Too many federation authentication attempts' }),
   federationRateLimit: createRequestLimiter({ prefix: 'agrinet:federation', limit: 30, message: 'Too many federation requests' })
 };

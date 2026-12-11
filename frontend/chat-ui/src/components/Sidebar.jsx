@@ -5,8 +5,8 @@
  *   GET /messages/{conversationId}    -> [{ id, role, content }]
  *   POST /conversations/{id}/pin      -> body: { pinned: boolean }
  *
- * All requests include an 'x-api-key' header and expect JSON responses.
- * Errors are caught and logged to the console without user-facing feedback.
+ * Private chat requests use the current backend account bearer and expect JSON.
+ * A 401 clears the account and restores the visible sign-in state.
  */
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../store';
@@ -16,7 +16,7 @@ import { useStore } from '../store';
  * @typedef {import('../types').Message} Message
  */
 
-import { get, post } from '../api';
+import { accountClient, get, post } from '../api';
 
 /**
  * Sidebar containing conversation list and controls.
@@ -27,6 +27,7 @@ export default function Sidebar() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!accountClient.getToken()) { setLoading(false); return; }
     const load = async () => {
       try {
         const data = await get('/conversations');
@@ -89,6 +90,10 @@ export default function Sidebar() {
   const pinned = state.conversations.filter((c) => c.pinned);
   /** @type {Conversation[]} */
   const others = state.conversations.filter((c) => !c.pinned);
+
+  if (!accountClient.getToken()) {
+    return <aside className="farm-pane" role="status">Sign in to use chat.</aside>;
+  }
 
   return (
     <aside
