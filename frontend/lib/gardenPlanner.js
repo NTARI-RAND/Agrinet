@@ -61,7 +61,14 @@ function plantSquare(plan, row, column, crop) {
 
 function previewResize(plan, rows, columns) {
   const resized = resizePlan(plan, rows, columns);
-  return { plan: resized, removedSquares: analyzePlan(plan).occupiedSquares - analyzePlan(resized).occupiedSquares };
+  let removedSquares = 0;
+  plan.layout.forEach((row, r) => {
+    const firstClippedColumn = r < rows ? columns : 0;
+    for (let c = firstClippedColumn; c < row.length; c++) {
+      if (row[c]) removedSquares++;
+    }
+  });
+  return { plan: resized, removedSquares };
 }
 
 function analyzePlan(plan) {

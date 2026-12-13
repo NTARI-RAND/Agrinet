@@ -61,6 +61,44 @@ test('previewing a smaller bed reports planted squares that would be removed wit
   assert.equal(previewResize(plan, 3, 3).removedSquares, 0);
 });
 
+test('resize previews match the whole-bed analysis across all supported dimensions', () => {
+  const crops = [null, 'tomato', 'basil', 'lettuce', 'carrot'];
+  for (let rows = 1; rows <= 8; rows++) {
+    for (let columns = 1; columns <= 8; columns++) {
+      const plan = createPlan(rows, columns, '2026-03-01');
+      plan.layout = plan.layout.map((row, r) => row.map((_, c) => crops[(3 * r + 2 * c) % crops.length]));
+      const occupied = analyzePlan(plan).occupiedSquares;
+      for (let nextRows = 1; nextRows <= 8; nextRows++) {
+        for (let nextColumns = 1; nextColumns <= 8; nextColumns++) {
+          const resized = resizePlan(plan, nextRows, nextColumns);
+          const expected = { plan: resized, removedSquares: occupied - analyzePlan(resized).occupiedSquares };
+          assert.deepEqual(previewResize(plan, nextRows, nextColumns), expected,
+            `${rows}×${columns} to ${nextRows}×${nextColumns}`);
+        }
+      }
+    }
+  }
+});
+
+test('a resize preview does not project crop growth', t => {
+  const gardening = require('../../backend/utils/squareFootGardening');
+  const projectGrowth = t.mock.method(gardening, 'projectGrowth');
+  const plannerPath = require.resolve('../lib/gardenPlanner');
+  const cachedPlanner = require.cache[plannerPath];
+  // The planner captures projectGrowth at load time. Keep the reload local to this test.
+  delete require.cache[plannerPath];
+  t.after(() => { require.cache[plannerPath] = cachedPlanner; });
+  const planner = require(plannerPath);
+  const plan = {
+    version: 1,
+    startDate: '2026-03-01',
+    layout: [['tomato', 'basil'], ['lettuce', 'carrot']],
+  };
+
+  assert.equal(planner.previewResize(plan, 1, 1).removedSquares, 3);
+  assert.equal(projectGrowth.mock.callCount(), 0);
+});
+
 test('export and import preserve an editable plan, excluding unrelated fields', () => {
   const plan = { version: 1, startDate: '2026-03-01', layout: [['basil', 'tomato']], privateNote: 'must not export' };
   const serialized = serializePlan(plan);
