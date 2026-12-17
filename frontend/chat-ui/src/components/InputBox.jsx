@@ -1,12 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { post } from '../api';
+import {
+  NO_ATTACHMENT,
+  attachmentLoaded,
+  buildMessagePayload,
+  removeAttachment,
+  selectAttachment,
+} from '../composerAttachment.mjs';
 
 export default function InputBox() {
   const { state, dispatch } = useStore();
   const [text, setText] = useState('');
-  const [file, setFile] = useState(null);
-  const [fileData, setFileData] = useState('');
+  const [attachment, setAttachment] = useState(NO_ATTACHMENT);
+  const { file } = attachment;
   const [pending, setPending] = useState(false);
   const fileInputRef = useRef();
   const physicsRef = useRef({ current: 1, velocity: 0, target: 1 });
@@ -30,27 +37,11 @@ export default function InputBox() {
     setPending(true);
     try {
       const id = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString();
-      const payload = {
-        id,
-        from: 'user',
-        to: 'assistant',
-        content: text,
-        type: file ? 'file' : 'text',
-        timestamp: Date.now(),
-      };
-      if (file) {
-        payload.file = {
-          name: file.name,
-          type: file.type,
-          data: fileData,
-        };
-      }
+      const payload = buildMessagePayload({ id, text, timestamp: Date.now(), attachment });
       await post(`/messages/${state.currentConversation.id}`, payload);
       dispatch({ type: 'ADD_MESSAGE', message: payload });
       setText('');
-      setFile(null);
-      setFileData('');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      clearAttachment();
       dispatch({ type: 'SET_AI_THINKING', value: true });
     } catch (e) {
       console.error(e);
@@ -59,13 +50,19 @@ export default function InputBox() {
     }
   };
 
+  // Clearing the input's value lets the same file be selected again.
+  const clearAttachment = () => {
+    setAttachment(removeAttachment());
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const handleFile = (f) => {
     if (!f) return;
-    setFile(f);
+    setAttachment(selectAttachment(f));
     const reader = new FileReader();
     reader.onload = () => {
       const base64 = reader.result.split(',')[1];
-      setFileData(base64);
+      setAttachment((current) => attachmentLoaded(current, base64));
       if (fileInputRef.current) fileInputRef.current.value = '';
     };
     reader.readAsDataURL(f);
@@ -99,9 +96,21 @@ export default function InputBox() {
         📎
       </button>
       {file && (
-        <span className="text-sm text-[var(--color-muted)]" title={file.name}>
-          {file.name}
-        </span>
+        <>
+          <span className="text-sm text-[var(--color-muted)]" title={file.name}>
+            {file.name}
+          </span>
+          <button
+            type="button"
+            onClick={clearAttachment}
+            className="micro-icon"
+            title="Remove attachment"
+            aria-label={`Remove attachment ${file.name}`}
+            disabled={pending}
+          >
+            ✕
+          </button>
+        </>
       )}
       <button
         onClick={voice}
