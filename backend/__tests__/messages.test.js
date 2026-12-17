@@ -5,6 +5,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const Message = require('../models/message');
+const controller = require('../controllers/communication_controller');
+const openAIResponder = require('../services/openAIResponder');
 
 test('sendMessage stores and listMessages retrieves', async () => {
   const store = [];
@@ -20,6 +22,55 @@ test('sendMessage stores and listMessages retrieves', async () => {
   assert.ok(msg.id);
   const list = await Message.listMessages('c1');
   assert.strictEqual(list[0].content, 'hello');
+});
+
+// 25 messages whose IDs run opposite to their send times. Messages 23 and 24
+// share a timestamp. Storage returns ID order across two pages, as DynamoDB does
+// for a partition sorted by ID, so the newest messages span both pages.
+function storedHistory() {
+  const sent = Array.from({ length: 25 }, (_, i) => ({
+    id: `m${String(99 - i).padStart(2, '0')}`,
+    conversationId: 'c1',
+    from: i % 2 ? 'ai' : 'user',
+    content: `message ${i}`,
+    timestamp: new Date(Date.UTC(2025, 0, 1, 0, i === 24 ? 23 : i)).toISOString(),
+  }));
+  const stored = [...sent].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const client = {
+    put: ({ Item }) => ({ promise: async () => { stored.push(Item); } }),
+    query: ({ ExclusiveStartKey }) => ({
+      promise: async () => (ExclusiveStartKey
+        ? { Items: stored.slice(10) }
+        : { Items: stored.slice(0, 10), LastEvaluatedKey: { conversationId: 'c1', id: stored[9].id } }),
+    }),
+  };
+  // Tied messages keep storage's ID order, so message 24 (m75) precedes message 23 (m76).
+  const expected = [...sent.slice(0, 23), sent[24], sent[23]].map(message => message.content);
+  return { client, expected };
+}
+
+test('the history endpoint returns every message in sent order', async () => {
+  const { client, expected } = storedHistory();
+  Message.setDocClient(client);
+  let body;
+  await controller.listMessages({ params: { conversationId: 'c1' } }, { json: value => { body = value; } });
+  assert.deepStrictEqual(body.map(message => message.content), expected);
+});
+
+test('the responder receives the latest 20 messages in sent order', async (t) => {
+  const { client, expected } = storedHistory();
+  Message.setDocClient(client);
+  let history;
+  t.mock.method(openAIResponder, 'generateResponse', async ({ chatHistory }) => {
+    history = chatHistory;
+    return null;
+  });
+  const res = { status() { return this; }, json() {} };
+  await controller.sendMessage({
+    params: { conversationId: 'c1' },
+    body: { from: 'user', content: 'newest question' },
+  }, res);
+  assert.deepStrictEqual(history.map(message => message.content), [...expected.slice(-19), 'newest question']);
 });
 
 test('attachment names cannot overwrite files outside uploads', async (t) => {
