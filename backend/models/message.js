@@ -44,15 +44,28 @@ async function sendMessage(
   return msg;
 }
 
+// Storage sorts a conversation by random message ID, so any page can hold the
+// newest message. Read every page before ordering by send time.
 async function listMessages(conversationId) {
-  const res = await docClient
-    .query({
+  const messages = [];
+  let cursor;
+  do {
+    const page = await docClient.query({
       TableName: MESSAGE_TABLE_NAME,
       KeyConditionExpression: 'conversationId = :cid',
       ExpressionAttributeValues: { ':cid': conversationId },
-    })
-    .promise();
-  return res.Items || [];
+      ...(cursor && { ExclusiveStartKey: cursor }),
+    }).promise();
+    messages.push(...(page.Items || []));
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+  // Timestamps are ISO 8601 UTC strings. The sort is stable, so messages with
+  // equal timestamps keep the ID order that storage returned.
+  const sentAt = message => message.timestamp || '';
+  return messages.sort((a, b) => {
+    if (sentAt(a) === sentAt(b)) return 0;
+    return sentAt(a) < sentAt(b) ? -1 : 1;
+  });
 }
 
 async function getMessage(conversationId, id) {
