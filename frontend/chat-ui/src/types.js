@@ -10,7 +10,7 @@
  * @property {string} [content] - Textual content of the message.
  * @property {string} [message] - Alternate field for message content.
  * @property {{path:string,originalname:string}} [file] - File metadata when type is 'file'.
- * @property {number} [timestamp] - Unix epoch timestamp for when the message was created.
+ * @property {string|number} [timestamp] - When the message was created: an ISO 8601 string from the server or Unix epoch milliseconds from the composer.
  */
 
 /**
