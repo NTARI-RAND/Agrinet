@@ -6,7 +6,7 @@ async function begin(id, fingerprint) {
   try {
     await docClient.put({
       TableName: MESSAGE_SEND_TABLE_NAME,
-      Item: { id, fingerprint, state: 'processing' },
+      Item: { id, fingerprint, state: 'processing', createdAt: new Date().toISOString() },
       ConditionExpression: 'attribute_not_exists(id)',
     }).promise();
     return { claimed: true };
@@ -26,11 +26,12 @@ async function complete(id, fingerprint, outcome) {
   await docClient.update({
     TableName: MESSAGE_SEND_TABLE_NAME,
     Key: { id },
-    UpdateExpression: 'SET #state = :complete, outcome = :outcome',
+    UpdateExpression: 'SET #state = :complete, outcome = :outcome, completedAt = :completedAt',
     ConditionExpression: '#state = :processing AND fingerprint = :fingerprint',
     ExpressionAttributeNames: { '#state': 'state' },
     ExpressionAttributeValues: {
       ':complete': 'complete', ':processing': 'processing', ':fingerprint': fingerprint, ':outcome': outcome,
+      ':completedAt': new Date().toISOString(),
     },
   }).promise();
 }

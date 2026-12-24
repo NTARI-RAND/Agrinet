@@ -29,12 +29,10 @@ Clients that consume both HTTP and SSE should reconcile using message IDs.
 ## Contract
 
 Keys contain 1–128 printable ASCII characters, without spaces. Scope is the
-conversation plus the authenticated JWT `userId`, or the accepted API credential.
-It is never the caller-supplied `from` label. All clients sharing an API credential
-share its retry namespace; key uniqueness is their responsibility. JWT refreshes
-keep the same namespace when `userId` is unchanged; rotating an API key changes it.
-The middleware's existing authentication and conversation-access behavior is
-unchanged. Retry scoping does not add participant authorization to conversations.
+conversation plus the authenticated JWT `userId`. The chat route requires an
+account token and verifies conversation ownership before claiming a receipt.
+Refreshes that preserve `userId` keep the same scope. The caller-supplied
+`from` label never determines the scope.
 
 The payload fingerprint covers `from`, `to`, `content`, `type` (default `text`),
 and an attachment's name, MIME type, and base64 data. JSON property order does not
@@ -42,15 +40,15 @@ matter. Fields ignored by the existing send path do not distinguish requests.
 
 | Status | Code | Meaning and client action |
 | --- | --- | --- |
-| `201` | — | Original send completed, or its completed response was reconstructed. |
+| `201` | — | Original send completed, or its completed response was reconstructed. The `Idempotency-Status: unrecorded` response header means delivery succeeded but the receipt update was not acknowledged. Keep the original key and inspect the conversation before sending again. |
 | `400` | `invalid_idempotency_key` | Fix the header before sending. |
-| `400` | `idempotency_identity_required` | Keyed sends require a stable authenticated user ID or API key. |
+| `400` | `idempotency_identity_required` | Keyed sends require a stable authenticated user ID. |
 | `409` | `idempotency_key_conflict` | Same key and scope, different payload. Do not overwrite the original send. |
 | `409` | `message_send_pending` | Another request is running, or a worker stopped before recording the outcome. Retry the same key later; inspect the conversation if it remains pending. |
 | `410` | `message_send_removed` | The original message or reply was deleted. A retry will not recreate it. |
 | `500` | `message_send_failed` | Delivery failed after claiming the key. This failure is retained; repeating the key does not rerun side effects. Inspect the conversation. |
 | `503` | `message_send_unavailable` | Receipt storage could not acknowledge a claim. This request did not start delivery. Retry only with the same key; the write may have committed despite a lost acknowledgment. |
-| `503` | `message_send_uncertain` | Delivery ran, but recording its outcome failed or timed out. Retry only with the same key and inspect the conversation; do not automatically use a new key. |
+| `503` | `message_send_uncertain` | Delivery failed and recording its outcome failed or timed out. Retry only with the same key and inspect the conversation; do not automatically use a new key. |
 
 Authentication errors retain their existing responses. A database read failure
 while reconstructing a completed response uses the existing generic `500` path;
@@ -97,24 +95,20 @@ deployment's normal review process. Grant the backend `GetItem`, `PutItem`, and
 The receipt table requires no GSI or TTL. Missing table/permission errors stop
 keyed sends before delivery; requests without a header do not access this table.
 
-Receipts contain only an opaque scoped-key hash, a payload hash, processing state,
-and outcome references/status. They contain no raw keys, credentials, account
-profiles, attachment bytes, or chat narrative. Keep this application metadata
-private to the platform, alongside its message store. Conversation deletion still
-erases its message content; retained receipts prevent resurrection on retry.
+Receipts retain an opaque scoped-key hash, a keyed payload fingerprint, claim
+and completion timestamps, processing state, and outcome references. They store
+no message text, attachment bytes, raw keys, or account profiles. Deleting a
+conversation removes its stored messages while leaving the receipt in place to
+prevent replay. Older receipts retain their original unkeyed fingerprints for
+retry compatibility. Those values can still confirm a guessed payload, so keep
+the receipt table private and apply the platform's retention policy.
 
-API-credential receipt IDs use asynchronous scrypt (`N=16384`, `r=8`, `p=5`,
-32-byte output). The salt is the hex SHA-256 of the JSON array
-`["message-send-api-key-v2", conversationId, idempotencyKey]`; credential bytes
-never enter a fast hash. This makes offline credential guesses against leaked
-receipts expensive. Each active derivation uses roughly 16 MiB; concurrent work
-runs through Node's worker pool. JWT receipt IDs and payload fingerprints retain
-SHA-256 because they do not include authentication secrets.
-
-This replaces the undeployed API-key ID derivation from the initial PR revision.
-Disposable test receipts from that revision cannot replay under this derivation.
-Do not mix the two revisions' API-key workers or reuse old test receipts as
-production retry protection.
+Set `MESSAGE_SEND_FINGERPRINT_SECRET` to the same stable secret on every worker.
+It defaults to `JWT_SECRET` when unset. Keep the effective fingerprint secret
+stable while old receipts can be replayed. Changing it makes retries against
+existing keyed receipts return a conflict. Storage and delivery errors are
+logged with the opaque receipt ID and error type, excluding payloads and raw
+driver error messages.
 
 ## NTARI boundaries
 
@@ -149,6 +143,5 @@ docker run --rm -d --name agrinet-retry-check \
   -p 127.0.0.1:18001:8000 amazon/dynamodb-local:latest \
   -jar DynamoDBLocal.jar -inMemory -sharedDb
 DYNAMODB_TEST_ENDPOINT=http://127.0.0.1:18001 node scripts/check-message-retries.js
-DYNAMODB_TEST_ENDPOINT=http://127.0.0.1:18001 node scripts/check-message-retries.js --api-key
 docker stop agrinet-retry-check
 ```

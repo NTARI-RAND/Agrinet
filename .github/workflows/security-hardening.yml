@@ -29,6 +29,36 @@ jobs:
         run: npm ci
       - name: Run complete backend test suite
         run: npm test
+      - name: Set up Java for DynamoDB Local
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify conversation ownership against DynamoDB Local
+        env:
+          DYNAMODB_ENDPOINT: http://127.0.0.1:18001
+        run: |
+          local_dir="$(mktemp -d)"
+          curl --fail --silent --show-error --retry 2 \
+            https://s3.us-west-2.amazonaws.com/dynamodb-local/dynamodb_local_latest.tar.gz \
+            --output "$local_dir/dynamodb.tar.gz"
+          tar -xzf "$local_dir/dynamodb.tar.gz" -C "$local_dir"
+          (
+            cd "$local_dir"
+            exec java -Djava.library.path=./DynamoDBLocal_lib \
+              -jar DynamoDBLocal.jar -inMemory -sharedDb -port 18001
+          ) &
+          dynamodb_pid=$!
+          trap 'kill "$dynamodb_pid" 2>/dev/null || true; rm -rf "$local_dir"' EXIT
+          for attempt in {1..30}; do
+            if curl --silent --max-time 1 --output /dev/null "$DYNAMODB_ENDPOINT"; then
+              node scripts/check-conversation-ownership.js
+              exit
+            fi
+            sleep 1
+          done
+          echo "DynamoDB Local did not become ready" >&2
+          exit 1
       - name: Check whitespace errors across the PR
         working-directory: .
         run: git diff --check origin/main...HEAD
