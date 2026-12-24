@@ -11,6 +11,7 @@ import { accountClient } from './api';
  * @typedef {Object} State
  * @property {Message[]} messages
  * @property {Conversation[]} conversations
+ * @property {Set<string>} removedConversationIds
  * @property {Conversation|null} currentConversation
  * @property {boolean} sidebarOpen
  * @property {string} theme
@@ -24,7 +25,10 @@ import { accountClient } from './api';
  *   | { type: 'UPSERT_MESSAGE', message: Message }
  *   | { type: 'APPEND_MESSAGE_CONTENT', id: string, content: string }
  *   | { type: 'SET_MESSAGES', messages: Message[] }
- *   | { type: 'SET_CONVERSATIONS', conversations: Conversation[] }
+ *   | { type: 'APPEND_CONVERSATIONS', conversations: Conversation[] }
+ *   | { type: 'ADD_CONVERSATION', conversation: Conversation }
+ *   | { type: 'UPDATE_CONVERSATION', id: string, changes: Partial<Conversation> }
+ *   | { type: 'REMOVE_CONVERSATION', id: string }
  *   | { type: 'SET_CURRENT_CONVERSATION', conversation: Conversation | null }
  *   | { type: 'TOGGLE_SIDEBAR' }
  *   | { type: 'SET_THEME', theme: string }
@@ -37,6 +41,7 @@ import { accountClient } from './api';
 const initialState = {
   messages: [],
   conversations: [],
+  removedConversationIds: new Set(),
   currentConversation: null,
   sidebarOpen: true,
   theme: 'light',
