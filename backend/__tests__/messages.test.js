@@ -75,7 +75,8 @@ for (const targetExists of [true, false]) {
     let persisted = false;
     t.after(() => {
       try {
-        if (destination) fs.rmSync(destination, { force: true });
+        // rmSync leaves dangling links behind on Node 24.
+        if (destination) fs.unlinkSync(destination);
       } finally {
         fs.rmSync(directory, { recursive: true, force: true });
       }
