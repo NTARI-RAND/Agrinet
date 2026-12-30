@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import MessageActions from './MessageActions.jsx';
 import { downloadAttachment } from '../api';
+import { formatMessageTime } from '../messageTime.mjs';
 
 /** @typedef {import('../types').Message} Message */
 
@@ -33,6 +34,7 @@ export default function MessageBubble({ message, index = 0 }) {
     const text = message.content || message.message || '';
     content = <pre className="whitespace-pre-wrap break-words">{text}</pre>;
   }
+  const sent = formatMessageTime(message.timestamp);
 
   return (
     <div className={`message-row relative flex ${alignment} group`} style={style}>
@@ -40,6 +42,12 @@ export default function MessageBubble({ message, index = 0 }) {
       <div className={bubbleClass}>
         {content}
         {downloadError && <p role="alert">{downloadError}</p>}
+        {sent && (
+          <time dateTime={sent.dateTime} title={sent.label} className="block mt-1 text-xs opacity-70">
+            <span aria-hidden="true">{sent.text}</span>
+            <span className="sr-only">{sent.label}</span>
+          </time>
+        )}
       </div>
     </div>
   );
