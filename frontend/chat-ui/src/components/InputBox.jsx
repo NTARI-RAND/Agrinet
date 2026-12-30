@@ -28,6 +28,8 @@ export default function InputBox() {
 
   const send = async () => {
     if (!state.currentConversation || (!text && !file) || pending) return;
+    const conversationId = state.currentConversation.id;
+    let sent;
     setPending(true);
     try {
       const id = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString();
@@ -46,16 +48,17 @@ export default function InputBox() {
           data: fileData,
         };
       }
-      await post(`/messages/${state.currentConversation.id}`, payload);
-      dispatch({ type: 'ADD_MESSAGE', message: payload });
+      // The request ends only when the reply is ready. Files get no reply.
+      dispatch({ type: 'SET_AI_THINKING', value: payload.type === 'text' });
+      sent = await post(`/messages/${conversationId}`, payload);
       setText('');
       setFile(null);
       setFileData('');
       if (fileInputRef.current) fileInputRef.current.value = '';
-      dispatch({ type: 'SET_AI_THINKING', value: true });
     } catch (e) {
       console.error(e);
     } finally {
+      dispatch({ type: 'SEND_FINISHED', conversationId, message: sent?.message, reply: sent?.reply });
       setPending(false);
     }
   };

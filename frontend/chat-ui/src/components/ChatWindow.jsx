@@ -47,7 +47,6 @@ export default function ChatWindow() {
       try {
         const data = JSON.parse(e.data);
         dispatch({ type: 'UPSERT_MESSAGE', message: data.message });
-        dispatch({ type: 'SET_AI_THINKING', value: false });
       } catch (err) {
         console.error(err);
       }

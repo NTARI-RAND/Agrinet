@@ -1,17 +1,31 @@
+// A message can arrive on the stream and again in the send response. Matching by
+// ID shows it once.
+function upsert(messages, message) {
+  const index = messages.findIndex(({ id }) => id === message.id);
+  if (index < 0) return [...messages, message];
+  return messages.map((existing, i) => (i === index ? { ...existing, ...message } : existing));
+}
+
 const handlers = {
   RESET_ACCOUNT: (state) => ({ ...state, messages: [], conversations: [], removedConversationIds: new Set(), currentConversation: null, aiThinking: false, accountVersion: (state.accountVersion || 0) + 1 }),
-  ADD_MESSAGE: (state, action) => ({ ...state, messages: [...state.messages, action.message] }),
-  UPSERT_MESSAGE(state, action) {
-    const index = state.messages.findIndex((message) => message.id === action.message.id);
-    const messages = [...state.messages];
-    if (index >= 0) messages[index] = { ...messages[index], ...action.message };
-    else messages.push(action.message);
-    return { ...state, messages };
+  // The stream also returns the user's own message. Only a reply ends the wait.
+  UPSERT_MESSAGE: (state, { message }) => ({
+    ...state,
+    messages: upsert(state.messages, message),
+    aiThinking: message.from === 'user' ? state.aiThinking : false,
+  }),
+  // The response carries the stored message and the finished reply. A failed send
+  // has neither. The user may have opened another conversation in the meantime.
+  SEND_FINISHED(state, { conversationId, message, reply }) {
+    if (state.currentConversation?.id !== conversationId) return state;
+    const messages = [message, reply].filter(Boolean).reduce(upsert, state.messages);
+    return { ...state, messages, aiThinking: false };
   },
+  // A message with a timestamp is stored and complete, so late tokens are not added again.
   APPEND_MESSAGE_CONTENT: (state, action) => ({
     ...state,
     messages: state.messages.map((message) =>
-      message.id === action.id ? { ...message, content: (message.content || '') + action.content } : message
+      message.id === action.id && !message.timestamp ? { ...message, content: (message.content || '') + action.content } : message
     ),
   }),
   SET_MESSAGES: (state, action) => ({ ...state, messages: action.messages }),
