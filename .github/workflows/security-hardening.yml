@@ -3,9 +3,6 @@ name: Security hardening regression
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/security-hardening.yml'
 
 permissions:
   contents: read
