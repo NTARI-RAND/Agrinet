@@ -21,8 +21,8 @@ import { accountClient } from './api';
 
 /**
  * @typedef {(
- *   | { type: 'ADD_MESSAGE', message: Message }
  *   | { type: 'UPSERT_MESSAGE', message: Message }
+ *   | { type: 'SEND_FINISHED', conversationId: string, message?: Message, reply?: Message }
  *   | { type: 'APPEND_MESSAGE_CONTENT', id: string, content: string }
  *   | { type: 'SET_MESSAGES', messages: Message[] }
  *   | { type: 'APPEND_CONVERSATIONS', conversations: Conversation[] }
