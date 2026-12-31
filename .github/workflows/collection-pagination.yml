@@ -2,10 +2,6 @@ name: Collection pagination regression
 
 on:
   pull_request:
-    paths:
-      - 'backend/**'
-      - 'frontend/chat-ui/**'
-      - '.github/workflows/collection-pagination.yml'
 
 permissions:
   contents: read
