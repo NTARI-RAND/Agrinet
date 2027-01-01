@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { post } from '../api';
+import { shouldSendOnKeyDown } from '../composerKeys.mjs';
 
 export default function InputBox() {
   const { state, dispatch } = useStore();
@@ -117,7 +118,7 @@ export default function InputBox() {
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
+          if (shouldSendOnKeyDown(e)) {
             e.preventDefault();
             send();
           }

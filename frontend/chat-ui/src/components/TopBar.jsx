@@ -21,10 +21,7 @@ export default function TopBar() {
       await put(`/conversations/${state.currentConversation.id}`, { title: t });
       const updated = { ...state.currentConversation, title: t };
       dispatch({ type: 'SET_CURRENT_CONVERSATION', conversation: updated });
-      dispatch({
-        type: 'SET_CONVERSATIONS',
-        conversations: state.conversations.map((c) => (c.id === updated.id ? updated : c)),
-      });
+      dispatch({ type: 'UPDATE_CONVERSATION', id: updated.id, changes: { title: t } });
     } catch (e) {
       console.error(e);
     }
@@ -34,10 +31,7 @@ export default function TopBar() {
     if (!state.currentConversation) return;
     try {
       await del(`/conversations/${state.currentConversation.id}`);
-      dispatch({
-        type: 'SET_CONVERSATIONS',
-        conversations: state.conversations.filter((c) => c.id !== state.currentConversation.id),
-      });
+      dispatch({ type: 'REMOVE_CONVERSATION', id: state.currentConversation.id });
       dispatch({ type: 'SET_CURRENT_CONVERSATION', conversation: null });
       dispatch({ type: 'SET_MESSAGES', messages: [] });
     } catch (e) {

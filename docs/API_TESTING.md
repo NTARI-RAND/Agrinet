@@ -108,14 +108,17 @@ curl -X GET "${API_BASE_URL}/messages/<conversationId>" \
 ---
 
 ### Streaming (SSE)
+Use a signed-in account token and a conversation owned by that account.
+
 ```bash
 curl -N "${API_BASE_URL}/stream/<conversationId>" \
   -H "Accept: text/event-stream" \
-  -H "x-api-key: <your-key>"
+  -H "Authorization: Bearer <account-token>"
 ```
 **Expected Output:**  
 - Streaming text in `event:` blocks.
-- If you see JSON error: Unauthorized, check your API key.
+- For HTTP 401, sign in again to obtain a current account token.
+- For HTTP 404, check that the signed-in account owns the conversation.
 
 ---
 

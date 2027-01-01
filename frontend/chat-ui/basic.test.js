@@ -1,6 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+test('account changes clear private chat state while retaining display preferences', async () => {
+  const { reducer } = await import('./src/chatReducer.mjs');
+  const state = { messages: [{ content: 'private' }], conversations: [{ id: 'old' }], currentConversation: { id: 'old' }, aiThinking: true, theme: 'dark' };
+  assert.deepEqual(reducer(state, { type: 'RESET_ACCOUNT' }), {
+    messages: [], conversations: [], removedConversationIds: new Set(), currentConversation: null, aiThinking: false, theme: 'dark', accountVersion: 1,
+  });
+});
+
 test('chat streaming appends content and upsert preserves message metadata', async () => {
   const { reducer } = await import('./src/chatReducer.mjs');
   const initial = { messages: [{ id: 'm1', content: 'Hello', from: 'ai' }] };
@@ -16,6 +24,21 @@ test('chat upsert creates missing messages and unknown actions preserve state', 
   assert.deepEqual(state.messages, [{ id: 'm1' }]);
   assert.equal(reducer(state, { type: 'unknown' }), state);
   assert.equal(reducer(state, { type: 'toString' }), state);
+});
+
+test('conversation pages keep local creates, edits, and deletes while appending unique rows', async () => {
+  const { reducer } = await import('./src/chatReducer.mjs');
+  let state = { conversations: [{ id: 'one', title: 'Old title' }, { id: 'deleted' }] };
+  state = reducer(state, { type: 'ADD_CONVERSATION', conversation: { id: 'new' } });
+  state = reducer(state, { type: 'UPDATE_CONVERSATION', id: 'one', changes: { title: 'New title' } });
+  state = reducer(state, { type: 'REMOVE_CONVERSATION', id: 'deleted' });
+  state = reducer(state, { type: 'APPEND_CONVERSATIONS', conversations: [
+    { id: 'one', title: 'Old title' }, { id: 'deleted' }, { id: 'three' }, { id: 'three' },
+  ] });
+  assert.deepEqual(state.conversations, [{ id: 'new' }, { id: 'one', title: 'New title' }, { id: 'three' }]);
+  state = reducer(state, { type: 'RESET_ACCOUNT' });
+  state = reducer(state, { type: 'APPEND_CONVERSATIONS', conversations: [{ id: 'deleted' }] });
+  assert.deepEqual(state.conversations, [{ id: 'deleted' }]);
 });
 
 test('mode attachments deduplicate by file identity without mutating state', async () => {

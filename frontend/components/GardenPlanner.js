@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import {
-  CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, previewResize, plantSquare,
+  CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, previewResize, rotatePlan, plantSquare,
   serializePlan, parsePlan, saveLocalPlan, loadLocalPlan,
 } from '../lib/gardenPlanner';
 import { getPlantsPerSquare } from '../../backend/utils/squareFootGardening';
@@ -64,6 +64,12 @@ export default function GardenPlanner() {
       }
       edit(preview.plan);
     } catch (err) { setNotice(''); setError(err.message); }
+  }
+
+  function rotateBed() {
+    const rotated = rotatePlan(plan);
+    edit(rotated);
+    setDimensions({ rows: String(rotated.layout.length), columns: String(rotated.layout[0].length) });
   }
 
   function save() {
@@ -138,6 +144,7 @@ export default function GardenPlanner() {
               <label>Length (ft)<input type="number" min="1" max="8" step="1" required value={dimensions.rows} onChange={e => setDimensions({ ...dimensions, rows: e.target.value })} /></label>
             </div>
             <button type="submit" disabled={!analysis}>Resize bed</button>
+            <button type="button" disabled={!analysis} onClick={rotateBed}>Rotate bed clockwise</button>
           </form>
           <label className={styles.dateField}>Planting date<input type="date" required value={plan.startDate} onChange={e => edit({ ...plan, startDate: e.target.value })} /></label>
           <h2 className={styles.cropHeading}>Choose a crop</h2>

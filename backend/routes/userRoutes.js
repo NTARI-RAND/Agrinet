@@ -1,63 +1,128 @@
 const express = require('express');
+const { randomUUID } = require('node:crypto');
 const bcrypt = require('../utils/bcrypt');
 const router = express.Router();
 const docClient = require('../lib/dynamodbClient');
-const { USER_TABLE_NAME, createUserItem } = require('../models/user');
+const { USER_TABLE_NAME, createUserItem, sanitizeUserForPublic } = require('../models/user');
+const requireAdmin = require('../middleware/requireAdmin');
+const { createRequestLimiter, userWriteRateLimit } = require('../middleware/rateLimit');
 
-// GET /users - fetch all users, omit sensitive data
-router.get('/', async (req, res) => {
-  const params = {
-    TableName: USER_TABLE_NAME
-  };
+const account = require('../middleware/chatAuth');
+const directoryLimit = createRequestLimiter({ prefix: 'agrinet:user-directory', limit: 120 });
+const { collectionPage, scanPage, pageError } = require('../lib/collectionPage');
 
-  const filters = [];
-  const values = {};
-  if (req.query.role) {
-    filters.push('role = :role');
-    values[':role'] = req.query.role;
-  }
-  if (req.query.location) {
-    filters.push('location = :location');
-    values[':location'] = req.query.location;
-  }
-  if (filters.length) {
-    params.FilterExpression = filters.join(' AND ');
-    params.ExpressionAttributeValues = values;
-  }
-
+// GET /users - bounded directory, never account or private location records
+router.get('/', account, directoryLimit, async (req, res) => {
   try {
-    const data = await docClient.scan(params).promise();
-    const users = (data.Items || []).map(({ password, ...rest }) => rest);
+    for (const name of ['location', 'locationType']) {
+      if (req.query[name] !== undefined && typeof req.query[name] !== 'string') {
+        return res.status(400).json({ error: 'Filters must be single strings' });
+      }
+    }
+    const page = collectionPage(req.query, ['users', req.user.userId, req.query.location || '', req.query.locationType || '']);
+    const params = {
+      TableName: USER_TABLE_NAME,
+      ProjectionExpression: '#id, #username, #location, #privacy, #locationType',
+      ExpressionAttributeNames: { '#id': 'id', '#username': 'username', '#location': 'location', '#privacy': 'locationPrivacy', '#locationType': 'locationType' },
+    };
+
+    const filters = [];
+    const values = {};
+    if (req.query.locationType) {
+      filters.push('#locationType = :locationType');
+      values[':locationType'] = req.query.locationType;
+    }
+    if (req.query.location) {
+      filters.push('#location = :location AND #privacy = :public');
+      values[':location'] = req.query.location;
+      values[':public'] = true;
+    }
+    if (filters.length) {
+      params.FilterExpression = filters.join(' AND ');
+      params.ExpressionAttributeValues = values;
+    }
+
+    const { items, next } = await scanPage(docClient, params, page.limit, page.state?.start);
+    // Preserve structural discovery (including locationType), not scalar ranking:
+    // CLAUDE.md requires full reputation distributions, never a single score.
+    // Exact coordinates/contact fields stay private; coarse location is opt-in.
+    const users = items.map(item => ({
+      ...(typeof item.id === 'string' && { id: item.id }),
+      ...(typeof item.username === 'string' && { username: item.username }),
+      ...(typeof item.locationType === 'string' && { locationType: item.locationType }),
+      ...(item.locationPrivacy === true && typeof item.location === 'string' && { location: item.location }),
+    }));
+    page.finish(res, next && { start: next });
     res.json(users);
   } catch (err) {
-    res.status(500).json({ error: 'Failed to fetch users' });
+    pageError(res, err, 'Failed to fetch users');
   }
 });
 
-// POST /users - create a new user
-router.post('/', async (req, res) => {
+// Administrative provisioning only. Public registration remains /api/auth/register.
+router.post('/', userWriteRateLimit, requireAdmin, async (req, res) => {
   try {
-    const { password, ...rest } = req.body;
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const item = createUserItem({
-      ...rest,
-      password: hashedPassword,
-      verified: false,
-      reputationScore: 0
-    });
-    await docClient.put({ TableName: USER_TABLE_NAME, Item: item }).promise();
-    const { password: _pwd, ...user } = item;
-    res.status(201).json({ message: 'User created', user });
-  } catch (err) {
-    // Log the error for debugging
-    console.error('Error creating user:', err);
-    // Provide more specific error information if available
-    if (err.code === 'ValidationException') {
-      return res.status(400).json({ error: 'Validation error', details: err.message });
+    const body = req.body || {};
+    if (Object.prototype.hasOwnProperty.call(body, 'id')) {
+      return res.status(400).json({ error: 'Client-supplied user ids are not allowed' });
     }
-    res.status(500).json({ error: err.message || 'Failed to create user' });
+
+    const allowed = ['username', 'email', 'phone', 'password', 'locationType', 'locationPrivacy', 'role'];
+    const unexpected = Object.keys(body).filter(key => !allowed.includes(key));
+    if (unexpected.length) {
+      return res.status(400).json({ error: 'Unsupported user fields', fields: unexpected });
+    }
+
+    const { username, email, phone, password, locationType, locationPrivacy, role } = body;
+    if (typeof username !== 'string' || !username.trim() ||
+        typeof email !== 'string' || !email.trim() ||
+        typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ error: 'Username, email, and a password of at least 8 characters are required' });
+    }
+    if (locationPrivacy !== undefined && typeof locationPrivacy !== 'boolean') {
+      return res.status(400).json({ error: 'locationPrivacy must be a boolean' });
+    }
+    if (locationType !== undefined && !['farm', 'production', 'delivery'].includes(locationType)) {
+      return res.status(400).json({ error: 'Invalid locationType' });
+    }
+    if (role !== undefined && !['consumer', 'producer', 'farmer', 'admin'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid role' });
+    }
+
+    const item = createUserItem({
+      id: randomUUID(),
+      username: username.trim(),
+      email: email.trim().toLowerCase(),
+      ...(typeof phone === 'string' ? { phone } : {}),
+      ...(locationType ? { locationType } : {}),
+      ...(locationPrivacy !== undefined ? { locationPrivacy } : {}),
+      role: role || 'consumer',
+      password: await bcrypt.hash(password, 10),
+      verified: false,
+      reputationScore: 0,
+      reputationWeight: 0
+    });
+
+    await docClient.put({
+      TableName: USER_TABLE_NAME,
+      Item: item,
+      ConditionExpression: 'attribute_not_exists(#id)',
+      ExpressionAttributeNames: { '#id': 'id' }
+    }).promise();
+
+    return res.status(201).json({
+      message: 'User created',
+      user: sanitizeUserForPublic(item)
+    });
+  } catch (err) {
+    if (err.code === 'ConditionalCheckFailedException') {
+      return res.status(409).json({ error: 'User already exists' });
+    }
+    if (err.code === 'ValidationException') {
+      return res.status(400).json({ error: 'Invalid user data' });
+    }
+    return res.status(500).json({ error: 'Failed to create user' });
   }
 });
 
 module.exports = router;
-

@@ -1,173 +1,66 @@
 const express = require("express");
 const http = require('http');
+const { rateLimit } = require('express-rate-limit');
+const path = require('path');
+const chatAuth = require('./middleware/chatAuth');
+const asyncHandler = require('./utils/asyncHandler');
 let cors;
-try {
-  cors = require("cors");
-} catch {
-  cors = () => (_req, _res, next) => next();
-}
+try { cors = require('cors'); } catch { cors = () => (_req, _res, next) => next(); }
 let dotenv;
-try {
-  dotenv = require("dotenv");
-} catch {
-  dotenv = { config: () => {} };
-}
-const path = require("path");
-const authMiddleware = require("./middleware/authMiddleware");
-
-// Load environment variables
+try { dotenv = require('dotenv'); } catch { dotenv = { config: () => {} }; }
 dotenv.config();
-
+const authMiddleware = require('./middleware/authMiddleware');
+const { apiRateLimit, locationRateLimit } = require('./middleware/rateLimit');
+const { createConcurrentStreamLimit } = require('./middleware/streamConcurrency');
 const minimal = process.env.MINIMAL_SERVER === 'true';
-
 const app = express();
-
-// --- PRODUCTION-READY CORS RESTRICTION ---
-const allowedOrigins = ['https://www.ntari.org'];
-app.use(cors({
-  origin: function (origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('CORS not allowed for this origin'));
-    }
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key']
-}));
-// -----------------------------------------
-
-app.use(express.json());
-const tryMount = (route, modPath) => {
-  try {
-    const mod = require(modPath);
-    app.use(route, mod);
-  } catch (err) {
-    console.warn(`Skipping ${modPath}: ${err.message}`);
-  }
-};
-
-if (!minimal) {
-  tryMount("/deposit", "./routes/depositRoutes");
-}
-
-// Health Check Endpoint
-app.get('/health', (req, res) => {
-  res.status(200).send('OK');
-});
-
-// Server & SSE event stream
+const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || 'https://www.ntari.org').split(',').map(origin => origin.trim()).filter(Boolean);
+app.use(cors({ origin(origin, callback) { if (!origin || allowedOrigins.includes(origin)) return callback(null, true); return callback(new Error('CORS not allowed for this origin')); }, credentials: true, methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-API-Key', 'X-Federation-Node-Id', 'X-Federation-Timestamp', 'X-Federation-Signature'], exposedHeaders: ['X-Pagination', 'X-Next-Cursor', 'X-Page-Limit', 'Retry-After'] }));
+app.use(express.json({ verify(req, _res, buffer) { req.rawBody = Buffer.from(buffer); } }));
+const tryMount = (route, modPath) => { try { app.use(route, require(modPath)); } catch (err) { console.warn('Skipping ' + modPath + ': ' + err.message); } };
+if (!minimal) tryMount('/deposit', './routes/depositRoutes');
+app.get('/health', (_req, res) => res.status(200).send('OK'));
 const server = http.createServer(app);
-
-// Simple Server-Sent Events implementation
-const sseClients = new Set();
-// Map of conversationId -> Set of response objects
-const conversationStreams = new Map();
-
-app.get('/events', (req, res) => {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive'
-  });
-  sseClients.add(res);
-  req.on('close', () => sseClients.delete(res));
+// Account-scoped streams share the same owner check as message reads/sends.
+const conversationStreams = require('./lib/conversationStreams');
+app.get('/events', (_req, res) => {
+  res.status(410).json({ error: 'Global event feed retired; use an owned conversation stream' });
 });
-
-// Unified conversation-scoped Server-Sent Events endpoint
-app.get('/stream/:conversationId', (req, res) => {
-  const { conversationId } = req.params;
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive'
-  });
-
-  if (!conversationStreams.has(conversationId)) {
-    conversationStreams.set(conversationId, new Set());
-  }
-
-  const clients = conversationStreams.get(conversationId);
-  clients.add(res);
-
-  req.on('close', () => {
-    clients.delete(res);
-    if (clients.size === 0) {
-      conversationStreams.delete(conversationId);
-    }
-  });
-});
-
-function sendConversationEvent(conversationId, event, data) {
-  const clients = conversationStreams.get(conversationId);
-  if (!clients) return;
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  clients.forEach(res => res.write(payload));
-}
+app.get('/stream/:conversationId',
+  rateLimit(require('./middleware/chatRateLimit').options(300, 'stream-attempt')), chatAuth,
+  rateLimit(require('./middleware/chatRateLimit').options(60, 'stream')),
+  createConcurrentStreamLimit({ maximum: 5 }), asyncHandler(conversationStreams.open));
 
 function broadcast(event, data, conversationId) {
-  if (conversationId) {
-    sendConversationEvent(conversationId, event, data);
-    return;
-  }
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  sseClients.forEach(res => res.write(payload));
+  if (conversationId) conversationStreams.send(conversationId, event, data);
+  // Generic transaction broadcasts have no recipient authorization contract.
+  // Keep producers callable, but never expose them through a global feed.
 }
 global.broadcast = broadcast;
+global.emitToken = (conversationId, id, token) => conversationStreams.send(conversationId, 'token', { id, token });
+global.emitMessage = (conversationId, message) => conversationStreams.send(conversationId, 'message', { message });
 
-// Helpers to emit token and message events
-function emitToken(conversationId, id, token) {
-  sendConversationEvent(conversationId, 'token', { id, token });
-}
-
-function emitMessage(conversationId, message) {
-  sendConversationEvent(conversationId, 'message', { message });
-}
-
-global.emitToken = emitToken;
-global.emitMessage = emitMessage;
-
-// Middleware
+// Federation authenticates with per-peer HMAC credentials, independently of browser API keys.
+if (!minimal) tryMount('/federation', './federation/federationRoutes');
+// Public account creation/login have their own IP throttles and do not require the browser integration key.
+if (!minimal) tryMount('/api/auth', './routes/authRoutes');
 app.use(authMiddleware);
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-
-// Routes
+app.use(apiRateLimit);
+// Private uploads retain the merged conversation-owner authorization boundary.
+app.use('/uploads', chatAuth, rateLimit(require('./middleware/chatRateLimit').options(60, 'uploads')), asyncHandler(require('./middleware/attachmentOwner')), express.static(path.join(__dirname, 'uploads'), {
+  dotfiles: 'deny', index: false,
+  setHeaders(res) {
+    res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  },
+}));
+app.use('/api/location', locationRateLimit);
 let runFederationSync;
 if (!minimal) {
-  [
-    ['/', './routes/api'],
-    ['/api/auth', './routes/authRoutes'],
-    ['/api/keys', './routes/keyRoutes'],
-    ['/api/contracts', './routes/contracts'],
-    ['/api/admin', './routes/admin'],
-    ['/api/marketplace', './marketplace/marketplace_routes'],
-    ['/users', './routes/userRoutes'],
-    ['/products', './routes/products'],
-    ['/broadcast', './routes/broadcastRoutes'],
-    ['/sms', './routes/smsRoutes'],
-    ['/cart', './routes/cartRoutes'],
-    ['/orders', './routes/orderRoutes'],
-    ['/subscriptions', './routes/subscriptionRoutes'],
-    ['/conversations', './routes/conversationRoutes'],
-    ['/messages', './routes/communicationRoutes'],
-    ['/inventory', './routes/inventoryRoutes'],
-    ['/api/location', './routes/locationRoutes'],
-    ['/federation', './federation/federationRoutes'],
-    ['/trends', './trends/trendsRoutes'],
-  ].forEach(([route, mod]) => tryMount(route, mod));
-
-  try {
-    runFederationSync = require('./federation/federationSyncJob');
-  } catch (err) {
-    console.warn(`Federation sync disabled: ${err.message}`);
-  }
+  [['/', './routes/api'], ['/api/keys', './routes/keyRoutes'], ['/api/contracts', './routes/contracts'], ['/api/admin', './routes/admin'], ['/api/marketplace', './marketplace/marketplace_routes'], ['/users', './routes/userRoutes'], ['/products', './routes/products'], ['/broadcast', './routes/broadcastRoutes'], ['/sms', './routes/smsRoutes'], ['/cart', './routes/cartRoutes'], ['/orders', './routes/orderRoutes'], ['/subscriptions', './routes/subscriptionRoutes'], ['/conversations', './routes/conversationRoutes'], ['/messages', './routes/communicationRoutes'], ['/inventory', './routes/inventoryRoutes'], ['/api/location', './routes/locationRoutes'], ['/trends', './trends/trendsRoutes']].forEach(([route, mod]) => tryMount(route, mod));
+  try { runFederationSync = require('./federation/federationSyncJob'); } catch (err) { console.warn('Federation sync disabled: ' + err.message); }
 }
-
 const PORT = process.env.PORT || 5000;
-if (require.main === module) {
-  server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-  if (runFederationSync) runFederationSync(); // kicks off first run when available
-}
-
+if (require.main === module) { server.listen(PORT, () => console.log('Server running on port ' + PORT)); if (runFederationSync) runFederationSync(); }
 module.exports = { app, server };
