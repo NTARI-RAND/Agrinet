@@ -5,10 +5,11 @@
  *   GET /messages/{conversationId}    -> [{ id, role, content }]
  *   POST /conversations/{id}/pin      -> body: { pinned: boolean }
  *
- * All requests include an 'x-api-key' header and expect JSON responses.
- * Errors are caught and logged to the console without user-facing feedback.
+ * Private chat requests use the current backend account bearer and expect JSON.
+ * A 401 clears the account and restores the visible sign-in state.
+ * Collection pages use the current account and may pause at a rate limit.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 
 /**
@@ -16,7 +17,7 @@ import { useStore } from '../store';
  * @typedef {import('../types').Message} Message
  */
 
-import { get, post } from '../api';
+import { accountClient, get, post } from '../api';
 
 /**
  * Sidebar containing conversation list and controls.
@@ -24,20 +25,47 @@ import { get, post } from '../api';
  */
 export default function Sidebar() {
   const { state, dispatch } = useStore();
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState('loading');
+  const resumeLoading = useRef(null);
 
   useEffect(() => {
-    const load = async () => {
+    if (!accountClient.getToken()) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let nextPage = accountClient.collectionPages('/conversations', signal);
+    let loading = false;
+    let retryTimer;
+    const load = async (restart = false) => {
+      if (loading || signal.aborted) return;
+      loading = true;
+      setLoadState('loading');
+      if (restart) nextPage = accountClient.collectionPages('/conversations', signal);
       try {
-        const data = await get('/conversations');
-        dispatch({ type: 'SET_CONVERSATIONS', conversations: data });
-      } catch (e) {
-        console.error(e);
+        for (let page = await nextPage(); page !== null; page = await nextPage()) {
+          if (signal.aborted) return;
+          if (page.length) dispatch({ type: 'APPEND_CONVERSATIONS', conversations: page });
+        }
+        if (!signal.aborted) setLoadState('complete');
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error.status === 429) {
+          const delay = Math.min((error.retryAfter || 0) * 1000, 2 ** 31 - 1);
+          setLoadState(delay ? 'waiting' : 'paused');
+          if (delay) retryTimer = setTimeout(() => setLoadState('paused'), delay);
+        } else {
+          setLoadState('error');
+        }
       } finally {
-        setLoading(false);
+        loading = false;
       }
     };
+    resumeLoading.current = load;
     load();
+    return () => {
+      controller.abort();
+      clearTimeout(retryTimer);
+      resumeLoading.current = null;
+    };
   }, [dispatch]);
 
   const newChat = async () => {
@@ -45,10 +73,7 @@ export default function Sidebar() {
       const convo = await post('/conversations', {});
       dispatch({ type: 'SET_CURRENT_CONVERSATION', conversation: convo });
       dispatch({ type: 'SET_MESSAGES', messages: [] });
-      dispatch({
-        type: 'SET_CONVERSATIONS',
-        conversations: [convo, ...state.conversations.filter((c) => c.id !== convo.id)],
-      });
+      dispatch({ type: 'ADD_CONVERSATION', conversation: convo });
     } catch (e) {
       console.error(e);
     }
@@ -75,11 +100,7 @@ export default function Sidebar() {
   const togglePin = async (c) => {
     try {
       await post(`/conversations/${c.id}/pin`, { pinned: !c.pinned });
-      const updated = { ...c, pinned: !c.pinned };
-      dispatch({
-        type: 'SET_CONVERSATIONS',
-        conversations: state.conversations.map((x) => (x.id === c.id ? updated : x)),
-      });
+      dispatch({ type: 'UPDATE_CONVERSATION', id: c.id, changes: { pinned: !c.pinned } });
     } catch (e) {
       console.error(e);
     }
@@ -89,6 +110,10 @@ export default function Sidebar() {
   const pinned = state.conversations.filter((c) => c.pinned);
   /** @type {Conversation[]} */
   const others = state.conversations.filter((c) => !c.pinned);
+
+  if (!accountClient.getToken()) {
+    return <aside className="farm-pane" role="status">Sign in to use chat.</aside>;
+  }
 
   return (
     <aside
@@ -105,10 +130,10 @@ export default function Sidebar() {
         </button>
       </div>
       <div className="sidebar-list" role="list">
-        {loading && (
+        {loadState === 'loading' && state.conversations.length === 0 && (
           <div className="skeleton-field" style={{ height: 120 }} aria-hidden="true" />
         )}
-        {pinned.length > 0 && !loading && (
+        {pinned.length > 0 && (
           <section aria-label="Pinned conversations" className="space-y-3">
             <h3 className="text-xs uppercase tracking-[0.22em] text-[var(--color-muted)]">Pinned rows</h3>
             {pinned.map((c, index) => (
@@ -158,12 +183,29 @@ export default function Sidebar() {
             </button>
           </div>
         ))}
-        {!loading && pinned.length === 0 && others.length === 0 && (
+        {loadState === 'complete' && state.conversations.length === 0 && (
           <p className="text-sm text-[var(--color-muted)]">
             You have not planted any chats yet. Start a new conversation to cultivate insights.
           </p>
         )}
       </div>
+      {(loadState === 'waiting' || loadState === 'paused' || loadState === 'error') && (
+        <div className="px-3 py-2 text-sm text-[var(--color-muted)]">
+          <p role="status">
+            {loadState === 'waiting' ? 'Conversation loading paused. Wait for the rate limit to reset.'
+              : loadState === 'paused' ? 'You can resume loading conversations.'
+                : 'Could not load conversations.'}
+          </p>
+          <button
+            type="button"
+            className="farm-button"
+            disabled={loadState === 'waiting'}
+            onClick={() => resumeLoading.current?.(loadState === 'error')}
+          >
+            {loadState === 'error' ? 'Reload conversations' : 'Resume loading'}
+          </button>
+        </div>
+      )}
       <div className="sidebar-footer flex items-center justify-between">
         <button className="farm-button" onClick={() => dispatch({ type: 'TOGGLE_SIDEBAR' })}>
           Close barn doors

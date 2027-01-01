@@ -1,5 +1,6 @@
 import { reducer } from './chatReducer.mjs';
-import React, { createContext, useContext, useReducer } from 'react';
+import React, { createContext, useContext, useEffect, useReducer } from 'react';
+import { accountClient } from './api';
 
 /**
  * @typedef {import('./types').Message} Message
@@ -10,6 +11,7 @@ import React, { createContext, useContext, useReducer } from 'react';
  * @typedef {Object} State
  * @property {Message[]} messages
  * @property {Conversation[]} conversations
+ * @property {Set<string>} removedConversationIds
  * @property {Conversation|null} currentConversation
  * @property {boolean} sidebarOpen
  * @property {string} theme
@@ -23,7 +25,10 @@ import React, { createContext, useContext, useReducer } from 'react';
  *   | { type: 'UPSERT_MESSAGE', message: Message }
  *   | { type: 'APPEND_MESSAGE_CONTENT', id: string, content: string }
  *   | { type: 'SET_MESSAGES', messages: Message[] }
- *   | { type: 'SET_CONVERSATIONS', conversations: Conversation[] }
+ *   | { type: 'APPEND_CONVERSATIONS', conversations: Conversation[] }
+ *   | { type: 'ADD_CONVERSATION', conversation: Conversation }
+ *   | { type: 'UPDATE_CONVERSATION', id: string, changes: Partial<Conversation> }
+ *   | { type: 'REMOVE_CONVERSATION', id: string }
  *   | { type: 'SET_CURRENT_CONVERSATION', conversation: Conversation | null }
  *   | { type: 'TOGGLE_SIDEBAR' }
  *   | { type: 'SET_THEME', theme: string }
@@ -36,6 +41,7 @@ import React, { createContext, useContext, useReducer } from 'react';
 const initialState = {
   messages: [],
   conversations: [],
+  removedConversationIds: new Set(),
   currentConversation: null,
   sidebarOpen: true,
   theme: 'light',
@@ -53,8 +59,13 @@ const StoreContext = createContext();
  */
 export function StoreProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
+  useEffect(() => {
+    const reset = () => dispatch({ type: 'RESET_ACCOUNT' });
+    accountClient.changes.addEventListener('change', reset);
+    return () => accountClient.changes.removeEventListener('change', reset);
+  }, []);
   return (
-    <StoreContext.Provider value={{ state, dispatch }}>
+    <StoreContext.Provider key={state.accountVersion || 0} value={{ state, dispatch }}>
       {children}
     </StoreContext.Provider>
   );

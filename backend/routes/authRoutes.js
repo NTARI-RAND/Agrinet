@@ -39,7 +39,7 @@ router.post('/register', authRateLimit, async (req, res) => {
       ConditionExpression: 'attribute_not_exists(#id)',
       ExpressionAttributeNames: { '#id': 'id' }
     }).promise();
-    return res.status(201).json({ message: 'User registered. Please verify your email/phone.' });
+    return res.status(201).json({ message: 'User registered. You can now sign in.' });
   } catch (error) {
     if (error.code === 'ConditionalCheckFailedException') return res.status(409).json({ error: 'Account could not be created' });
     return res.status(500).json({ error: 'Error registering user.' });
