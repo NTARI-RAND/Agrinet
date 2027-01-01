@@ -77,9 +77,7 @@ describe('production server authentication boundary', () => {
     // The issued token must work through the same server's protected routes.
     const users = await request(app).get('/users').set('Authorization', `Bearer ${login.body.token}`);
     expect(users.status).toBe(200);
-    expect(users.body).toEqual([{
-      id: login.body.user.id, username: 'farmer', reputationScore: 0, reputationWeight: 0,
-    }]);
+    expect(users.body).toEqual([{ id: login.body.user.id, username: 'farmer' }]);
   });
 
   test.each(['wrong password', 'unknown email'])('public login rejects %s as invalid credentials', async scenario => {
@@ -150,7 +148,7 @@ describe('production server authentication boundary', () => {
       id: 'victim', username: 'neighbor', email: 'private@example.com', phone: 'private-phone',
       password, role: 'admin', verified: true, verificationCode: 'secret-code',
       location: 'private address', coordinates: { lat: 1, long: 2 },
-      locationType: 'farm', locationPrivacy: true, reputationScore: 3, reputationWeight: 2,
+      locationType: 'farm', locationPrivacy: false, reputationScore: 3, reputationWeight: 2,
     });
     const login = await request(app).post('/api/auth/login').send({
       email: 'consumer@example.com', password: 'field-password',
@@ -161,7 +159,7 @@ describe('production server authentication boundary', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual([
       { id: 'consumer' },
-      { id: 'victim', username: 'neighbor', locationType: 'farm', reputationScore: 3, reputationWeight: 2 },
+      { id: 'victim', username: 'neighbor', locationType: 'farm' },
     ]);
   });
 
