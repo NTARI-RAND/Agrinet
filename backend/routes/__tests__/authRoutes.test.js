@@ -34,7 +34,7 @@ describe('authRoutes', () => {
         .send({ username: 'john', email: 'john@example.com', phone: '123', password: 'plainpass' })
         .expect(201);
 
-      expect(res.body).toEqual({ message: 'User registered. Please verify your email/phone.' });
+      expect(res.body).toEqual({ message: 'User registered. You can now sign in.' });
       expect(dynamoClient.put).toHaveBeenCalled();
 
       const params = dynamoClient.put.mock.calls[0][0];
