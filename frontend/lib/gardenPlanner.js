@@ -50,6 +50,14 @@ function resizePlan(plan, rows, columns) {
   return resized;
 }
 
+function rotatePlan(plan) {
+  validatePlan(plan);
+  const columns = plan.layout[0].length;
+  // Read each column from bottom to top to form a new row.
+  const layout = Array.from({ length: columns }, (_, c) => plan.layout.map(row => row[c]).reverse());
+  return { ...plan, layout };
+}
+
 function plantSquare(plan, row, column, crop) {
   validatePlan(plan);
   if (!Number.isInteger(row) || !Number.isInteger(column) || row < 0 || column < 0 || row >= plan.layout.length || column >= plan.layout[0].length) {
@@ -113,4 +121,4 @@ function loadLocalPlan(storage) {
   return saved === null ? null : parsePlan(saved);
 }
 
-module.exports = { CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, resizePlan, previewResize, plantSquare, serializePlan, parsePlan, saveLocalPlan, loadLocalPlan };
+module.exports = { CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, resizePlan, previewResize, rotatePlan, plantSquare, serializePlan, parsePlan, saveLocalPlan, loadLocalPlan };
