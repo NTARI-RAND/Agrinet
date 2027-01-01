@@ -8,5 +8,6 @@ README.ar.md
 README.es.md
 README.fr.md
 README.hi.md
+README.pt.md
 README.tok.md
 README.zh.md
