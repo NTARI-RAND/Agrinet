@@ -35,19 +35,25 @@ async function send(req, deliver) {
     file: file?.data ? { name: file.name, type: file.type, data: file.data } : undefined });
   const id = hash(['message-send-v1', ['user', userId], conversationId, key]);
 
-  let fingerprint, claim;
+  let fingerprint, secretId, claim;
   try {
     const secret = process.env.MESSAGE_SEND_FINGERPRINT_SECRET || process.env.JWT_SECRET;
     if (!secret) throw new Error('Message-send fingerprint secret unavailable');
     fingerprint = 'hmac-sha256:' + createHmac('sha256', secret)
       .update(JSON.stringify([id, payload])).digest('hex');
-    claim = await MessageSend.begin(id, fingerprint);
+    // Identifies the secret on later retries without storing it. Eight digits
+    // are enough to notice a change; they are never used to accept a payload.
+    secretId = createHmac('sha256', secret).update('message-send-secret-id-v1').digest('hex').slice(0, 8);
+    claim = await MessageSend.begin(id, fingerprint, secretId);
   } catch (error) {
     logFailure('Could not claim message-send receipt', id, error);
     return problem(503, 'message_send_unavailable', 'Retry protection is unavailable. No send was started by this request. Retry with the same key.');
   }
   if (!claim.claimed) {
     const { receipt } = claim;
+    if (receipt.secretId && receipt.secretId !== secretId) {
+      return problem(409, 'idempotency_secret_changed', "The server's fingerprint secret changed after this key was first used, so this retry cannot be matched to the original send. Nothing was sent by this request. Inspect the conversation before starting a new send.");
+    }
     // Receipts written before keyed fingerprints retain their original format.
     const expected = receipt.fingerprint.startsWith('hmac-sha256:') ? fingerprint : hash(payload);
     if (receipt.fingerprint !== expected) {

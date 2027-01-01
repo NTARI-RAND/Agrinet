@@ -2,11 +2,11 @@ const docClient = require('../lib/dynamodbClient');
 
 const MESSAGE_SEND_TABLE_NAME = process.env.MESSAGE_SEND_TABLE_NAME || 'MessageSends';
 
-async function begin(id, fingerprint) {
+async function begin(id, fingerprint, secretId) {
   try {
     await docClient.put({
       TableName: MESSAGE_SEND_TABLE_NAME,
-      Item: { id, fingerprint, state: 'processing', createdAt: new Date().toISOString() },
+      Item: { id, fingerprint, secretId, state: 'processing', createdAt: new Date().toISOString() },
       ConditionExpression: 'attribute_not_exists(id)',
     }).promise();
     return { claimed: true };

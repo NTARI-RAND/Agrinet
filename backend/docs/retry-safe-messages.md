@@ -44,6 +44,7 @@ matter. Fields ignored by the existing send path do not distinguish requests.
 | `400` | `invalid_idempotency_key` | Fix the header before sending. |
 | `400` | `idempotency_identity_required` | Keyed sends require a stable authenticated user ID. |
 | `409` | `idempotency_key_conflict` | Same key and scope, different payload. Do not overwrite the original send. |
+| `409` | `idempotency_secret_changed` | The server's fingerprint secret changed after this key was first used, so the payload cannot be compared. Nothing was sent by this request. Inspect the conversation before sending again. |
 | `409` | `message_send_pending` | Another request is running, or a worker stopped before recording the outcome. Retry the same key later; inspect the conversation if it remains pending. |
 | `410` | `message_send_removed` | The original message or reply was deleted. A retry will not recreate it. |
 | `500` | `message_send_failed` | Delivery failed after claiming the key. This failure is retained; repeating the key does not rerun side effects. Inspect the conversation. |
@@ -95,8 +96,8 @@ deployment's normal review process. Grant the backend `GetItem`, `PutItem`, and
 The receipt table requires no GSI or TTL. Missing table/permission errors stop
 keyed sends before delivery; requests without a header do not access this table.
 
-Receipts retain an opaque scoped-key hash, a keyed payload fingerprint, claim
-and completion timestamps, processing state, and outcome references. They store
+Receipts retain an opaque scoped-key hash, a keyed payload fingerprint, a short
+ID of the fingerprint secret, claim and completion timestamps, processing state, and outcome references. They store
 no message text, attachment bytes, raw keys, or account profiles. Deleting a
 conversation removes its stored messages while leaving the receipt in place to
 prevent replay. Older receipts retain their original unkeyed fingerprints for
@@ -105,8 +106,16 @@ the receipt table private and apply the platform's retention policy.
 
 Set `MESSAGE_SEND_FINGERPRINT_SECRET` to the same stable secret on every worker.
 It defaults to `JWT_SECRET` when unset. Keep the effective fingerprint secret
-stable while old receipts can be replayed. Changing it makes retries against
-existing keyed receipts return a conflict. Storage and delivery errors are
+stable while old receipts can be replayed. Changing `JWT_SECRET` while the
+dedicated secret is unset, or adding a dedicated secret with a different value
+later, also changes the effective secret. Retries of earlier sends then return
+`idempotency_secret_changed` until the previous secret is restored. Nothing is
+sent twice. To rotate `JWT_SECRET` without affecting retries, first set
+`MESSAGE_SEND_FINGERPRINT_SECRET` to its current value.
+
+The stored secret ID is the first eight hexadecimal digits of an HMAC made with
+the secret. It does not contain the secret, but like the fingerprint it could
+help someone test guesses of a weak one, so use a long random value. Storage and delivery errors are
 logged with the opaque receipt ID and error type, excluding payloads and raw
 driver error messages.
 

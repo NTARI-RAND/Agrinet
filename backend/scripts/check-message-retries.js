@@ -23,12 +23,12 @@ async function main() {
   const apiKey = 'local-integration-api-key';
   const payload = { from: 'user', to: 'ai', content: 'When should I plant?', type: 'text' };
 
-  async function worker(hold) {
+  async function worker(hold, fingerprintSecret = secret) {
     const child = fork(path.join(__dirname, '../test-support/message-retry-worker.js'), [], {
       env: { ...process.env, DYNAMODB_ENDPOINT: endpoint, AWS_REGION: 'us-east-1',
         AWS_ACCESS_KEY_ID: 'local', AWS_SECRET_ACCESS_KEY: 'local', JWT_SECRET: secret, API_KEY: apiKey,
         MESSAGE_TABLE_NAME: messages, MESSAGE_SEND_TABLE_NAME: receipts,
-        CONVERSATION_TABLE_NAME: conversations, MESSAGE_SEND_FINGERPRINT_SECRET: secret, TEST_HOLD_AI: String(hold) },
+        CONVERSATION_TABLE_NAME: conversations, MESSAGE_SEND_FINGERPRINT_SECRET: fingerprintSecret, TEST_HOLD_AI: String(hold) },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     });
     const state = { child, ai: 0 };
@@ -107,10 +107,19 @@ async function main() {
     assert.equal(savedReceipts.Count, 1);
     const [saved] = savedReceipts.Items;
     assert.match(saved.fingerprint.S, /^hmac-sha256:[0-9a-f]{64}$/);
+    assert.match(saved.secretId.S, /^[0-9a-f]{8}$/);
     assert.ok(Number.isFinite(Date.parse(saved.createdAt.S)));
     assert.ok(Date.parse(saved.completedAt.S) >= Date.parse(saved.createdAt.S));
     assert.equal(workers.reduce((total, value) => total + value.ai, 0), 1);
     console.log('PASS: real conditional writes serialize two workers; completed response survives a worker restart.');
+
+    const rotated = await worker(false, 'rotated-integration-secret');
+    const afterRotation = await send(rotated);
+    assert.equal(afterRotation.status, 409);
+    assert.equal(afterRotation.body.code, 'idempotency_secret_changed');
+    assert.equal(rotated.ai, 0);
+    assert.deepEqual(await send(secondWorker), original);
+    console.log('PASS: a changed fingerprint secret is reported without resending; the original secret still replays.');
 
     // Kill a worker after it has saved the user message and invoked the
     // provider. Another worker must not run that operation again.

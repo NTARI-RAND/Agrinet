@@ -78,7 +78,9 @@ function send({ key = 'send-1', body = payload, user = 'grower-1', conversation 
 function messages() { return [...(db.tables.get('Messages')?.values() || [])]; }
 
 beforeEach(() => {
-  originalEnv = { JWT_SECRET: process.env.JWT_SECRET, API_KEY: process.env.API_KEY };
+  originalEnv = { JWT_SECRET: process.env.JWT_SECRET, API_KEY: process.env.API_KEY,
+    MESSAGE_SEND_FINGERPRINT_SECRET: process.env.MESSAGE_SEND_FINGERPRINT_SECRET };
+  delete process.env.MESSAGE_SEND_FINGERPRINT_SECRET;
   process.env.JWT_SECRET = 'test-only-message-retry-secret';
   process.env.API_KEY = 'test-only-api-key';
   db = memoryDatabase();
@@ -413,4 +415,64 @@ test('receipt failure logs a correlation ID without payloads, headers, or raw er
   const diagnostic = JSON.stringify(log.mock.calls[0].arguments);
   assert.match(diagnostic, /[a-f0-9]{64}/);
   assert.doesNotMatch(diagnostic, /private detail|When should|send-1|Authorization/);
+});
+
+function assertSecretChanged(response) {
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, 'idempotency_secret_changed');
+  assert.doesNotMatch(response.body.error, /different message payload/);
+}
+
+test('a retry after JWT_SECRET changes reports the secret change, and works again once it is restored', async () => {
+  const first = await send();
+  const original = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'rotated-test-secret';
+  assertSecretChanged(await send());
+  assertSecretChanged(await send({ body: { ...payload, content: 'A different question' } }));
+  assert.equal(messages().length, 2);
+  assert.equal(aiCalls, 1);
+  assert.equal((await send({ key: 'send-2' })).status, 201);
+
+  process.env.JWT_SECRET = original;
+  assert.deepEqual((await send()).body, first.body);
+});
+
+test('adding a dedicated fingerprint secret later reports the secret change', async () => {
+  await send();
+  process.env.MESSAGE_SEND_FINGERPRINT_SECRET = 'added-later';
+  assertSecretChanged(await send());
+  assert.equal(aiCalls, 1);
+});
+
+test('a dedicated fingerprint secret keeps retries working when JWT_SECRET changes', async () => {
+  process.env.MESSAGE_SEND_FINGERPRINT_SECRET = 'dedicated';
+  const first = await send();
+  process.env.JWT_SECRET = 'rotated-test-secret';
+  assert.deepEqual((await send()).body, first.body);
+});
+
+test('setting the dedicated secret to the current JWT_SECRET does not count as a change', async () => {
+  const first = await send();
+  process.env.MESSAGE_SEND_FINGERPRINT_SECRET = process.env.JWT_SECRET;
+  assert.deepEqual((await send()).body, first.body);
+});
+
+test('receipts identify the secret by a short ID that does not contain it', async () => {
+  await send();
+  const [receipt] = db.tables.get('MessageSends').values();
+  assert.match(receipt.secretId, /^[a-f0-9]{8}$/);
+  const plainHash = createHash('sha256').update(process.env.JWT_SECRET).digest('hex');
+  assert.ok(!plainHash.startsWith(receipt.secretId));
+  assert.ok(!JSON.stringify(receipt).includes(process.env.JWT_SECRET));
+});
+
+test('unkeyed receipts from before keyed fingerprints still replay after the secret changes', async () => {
+  const first = await send();
+  const [receipt] = db.tables.get('MessageSends').values();
+  receipt.fingerprint = createHash('sha256').update(JSON.stringify({
+    content: payload.content, from: payload.from, to: payload.to, type: payload.type,
+  })).digest('hex');
+  delete receipt.secretId;
+  process.env.JWT_SECRET = 'rotated-test-secret';
+  assert.deepEqual((await send()).body, first.body);
 });
