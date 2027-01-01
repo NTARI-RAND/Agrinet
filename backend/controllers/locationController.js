@@ -26,14 +26,14 @@ exports.requireOwner = (req, res, next) => {
 
 exports.setLocation = async (req, res) => {
   try {
-    const { coordinates, locationType, privacy } = req.body || {};
+    const { coordinates, locationType, share } = req.body || {};
     if (typeof coordinates !== 'string') throw invalid('Coordinates must use AgriNet format');
-    if (typeof privacy !== 'boolean') throw invalid('privacy must explicitly be true (shared) or false (private)');
+    if (typeof share !== 'boolean') throw invalid('share must explicitly be true (shared) or false (private)');
     if (locationType !== undefined && !allowedTypes.includes(locationType)) throw invalid('Invalid location type');
     let parsed;
     try { parsed = parseAgriNet(coordinates); validateCoords(parsed.lat, parsed.long); }
     catch (err) { throw invalid(err.message); }
-    const item = { id: req.params.id, coordinates: parsed, privacy,
+    const item = { id: req.params.id, coordinates: parsed, share,
       ...(locationType === undefined ? {} : { locationType }) };
     await docClient.put({ TableName: LOCATION_TABLE_NAME, Item: item }).promise();
     res.json({ message: 'Location saved', ...item });
@@ -44,7 +44,14 @@ exports.getLocation = async (req, res) => {
   try {
     const { Item } = await docClient.get({ TableName: LOCATION_TABLE_NAME, Key: { id: req.params.id }, ConsistentRead: true }).promise();
     if (!Item) return res.status(404).json({ error: 'Location not found' });
-    res.json({ ...publicLocation(Item), privacy: Item.privacy === true });
+    res.json({ ...publicLocation(Item), share: Item.share === true });
+  } catch (err) { fail(res, err); }
+};
+
+exports.deleteLocation = async (req, res) => {
+  try {
+    await docClient.delete({ TableName: LOCATION_TABLE_NAME, Key: { id: req.params.id } }).promise();
+    res.status(204).end();
   } catch (err) { fail(res, err); }
 };
 
@@ -68,11 +75,12 @@ exports.getPublicLocations = async (req, res) => {
       try { start = decodeCursor(req.query.cursor, scope); } catch { throw invalid('Invalid location cursor'); }
     }
     const page = await docClient.scan({ TableName: LOCATION_TABLE_NAME, Limit: 100, ConsistentRead: true,
-      ProjectionExpression: 'id, coordinates, locationType, privacy',
+      ProjectionExpression: 'id, coordinates, locationType, #share',
+      ExpressionAttributeNames: { '#share': 'share' },
       ...(start ? { ExclusiveStartKey: start } : {}) }).promise();
     // Do not rely on client-supplied filters or include complete user records.
     const found = (page.Items || []).filter(item => {
-      if (item.privacy !== true || (type && item.locationType !== type)) return false;
+      if (item.share !== true || (type && item.locationType !== type)) return false;
       try { validateCoords(item.coordinates?.lat, item.coordinates?.long); } catch { return false; }
       return isWithinGeofence(item.coordinates, geofence);
     }).map(publicLocation);

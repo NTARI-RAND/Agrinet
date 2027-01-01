@@ -4,7 +4,7 @@ Locations are mutable application data, kept in a separate operator-local Dynamo
 
 ## Deployment
 
-Create a table named `Locations` (or set `LOCATION_TABLE_NAME`), with string partition key `id`, no sort key, and on-demand billing. Grant the backend `dynamodb:GetItem`, `dynamodb:PutItem`, and `dynamodb:Scan` on this table. For example, using the operator's configured AWS region:
+Create a table named `Locations` (or set `LOCATION_TABLE_NAME`), with string partition key `id`, no sort key, and on-demand billing. Grant the backend `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:DeleteItem`, and `dynamodb:Scan` on this table. For example, using the operator's configured AWS region:
 
 ```sh
 aws dynamodb create-table --table-name Locations \
@@ -16,25 +16,29 @@ Use the normal AWS region/credentials configuration and a strong `JWT_SECRET`. M
 
 Existing `Users.coordinates`, `locationType` and `locationPrivacy` are not copied or consulted. Members must explicitly save and opt in again. This avoids silently publishing legacy coordinates; it does not repair any pre-existing leakage of legacy user records.
 
-## Save and reload
+## Save, reload and delete
 
-`POST /api/location/:id` and `GET /api/location/:id` require an unexpired HS256 backend bearer token whose `userId` exactly equals `:id`. An API key, role, body ID, or another account token cannot establish ownership, even when an API key passes the outer middleware. The existing server's authentication middleware still applies to discovery as well.
+`POST`, `GET` and `DELETE /api/location/:id` require an unexpired HS256 backend bearer token whose `userId` exactly equals `:id`. An API key, role, body ID, or another account token cannot establish ownership, even when an API key passes the outer middleware. The existing server's authentication middleware still applies to discovery as well.
 
 Example POST body:
 
 ```json
-{"coordinates":"geoLat_17.18113,geoLong_48.11553","locationType":"farm","privacy":false}
+{"coordinates":"geoLat_17.18113,geoLong_48.11553","locationType":"farm","share":false}
 ```
 
-`privacy` must be an explicit JSON boolean on every save. For compatibility with the original discovery code, **true means shared; false means private**. The label is historical and counterintuitive. Any future form must label this as “Share exact coordinates in discovery”, unchecked initially, and disclose the precision before opting in. No location form currently exists in this repository.
+`share` must be an explicit JSON boolean on every save: `true` publishes the location in discovery and `false` keeps it private.
 
-Coordinates use the existing AgriNet decimal-string format. Latitude is inclusive [-90, 90], longitude [-180, 180]. Shared coordinates retain the supplied numeric precision; no rounding or approximate-location claim is made. `locationType` is optional; when present it is `farm`, `production`, or `delivery`. Each save replaces the owner's complete location record; omitting the type removes the previous type. Unknown body properties are ignored. Saving with `privacy: false` withdraws it from subsequent discovery reads; it cannot recall copies already downloaded.
+**Who can see a shared location:** anyone with the shared API key, or signed in to any account, can search with a worldwide radius and get the exact coordinates and account ID of every member who opted in. For a farm, that is often a home address. Any future form must tell members this before they opt in, label the choice “Share exact coordinates in discovery”, and leave it unchecked initially. No location form currently exists in this repository.
 
-The save response includes `message`, `id`, `coordinates`, `privacy`, and optional `locationType`. Owner reload returns the same location fields without `message`; an unsaved location returns 404. Responses use `Cache-Control: no-store`. Invalid values return 400, missing/invalid account tokens 401, other owners 403, and storage failures 500.
+Coordinates use the existing AgriNet decimal-string format. Latitude is inclusive [-90, 90], longitude [-180, 180]. Shared coordinates retain the supplied numeric precision; no rounding or approximate-location claim is made. `locationType` is optional; when present it is `farm`, `production`, or `delivery`. Each save replaces the owner's complete location record; omitting the type removes the previous type. Unknown body properties are ignored. Saving with `share: false` withdraws it from subsequent discovery reads but keeps the coordinates stored.
 
-Owner reads and writes share a limit of 1,000 requests per minute. A guard before owner authentication uses the account already verified by outer middleware, or an IP fallback. A separate budget after owner authentication enforces 1,000 requests per account even when an API key accompanies the bearer token. Excess requests return HTTP 429 with `Retry-After`. Ownership, privacy and response fields remain unchanged below the limit; discovery is unchanged.
+`DELETE /api/location/:id` removes the owner's stored record and returns 204 with no body, including when nothing was saved. Neither withdrawing nor deleting can recall copies already downloaded, and deleting does not reach database backups.
 
-Budgets are local to each server process and reset on restart. Multiple instances need a shared limiter store for a deployment-wide budget. Proxy trust settings are unchanged; arbitrary forwarded headers cannot select another budget.
+The save response includes `message`, `id`, `coordinates`, `share`, and optional `locationType`. Owner reload returns the same location fields without `message`; an unsaved location returns 404. Responses use `Cache-Control: no-store`. Invalid values return 400, missing/invalid account tokens 401, other owners 403, and storage failures 500.
+
+All location requests, including discovery, share a limit of 30 per minute (`locationRateLimit` in `backend/middleware/rateLimit.js`). Requests authenticated by an account token are counted per account. Requests carrying the shared API key are counted per IP address, even with a bearer token alongside. Excess requests return HTTP 429 with `Retry-After`. The general API limit of 120 requests per minute also applies.
+
+Counters are local to each server process and reset on restart unless `REDIS_URL` is set, which shares them across instances.
 
 ## Bounded discovery
 
@@ -42,7 +46,7 @@ Budgets are local to each server process and reset on restart. Multiple instance
 
 Radius is a finite, non-negative number in **kilometres**, including the boundary (`distance <= radius`). Zero selects exact matching coordinates. Latitude/longitude use the same bounds as saved coordinates. Numeric query parameters must be complete decimal values, not trailing text, arrays, blank strings, NaN or infinity. `type` is optional and uses the same three values.
 
-The body remains a JSON array. Each entry contains only `id`, `coordinates`, and optional `locationType`. Only rows explicitly saved with `privacy: true` are eligible. No contact, password, verification, role, reputation or other user attributes are returned.
+The body remains a JSON array. Each entry contains only `id`, `coordinates`, and optional `locationType`. Only rows explicitly saved with `share: true` are eligible. No contact, password, verification, role, reputation or other user attributes are returned.
 
 Each request evaluates at most 100 table records (and DynamoDB's 1 MiB page limit), then filters by sharing, type and distance. If response header `X-Next-Cursor` is present, repeat the same query with `cursor=<value>` until it is absent. An empty page can have a continuation. The header is exposed for browser clients. Cursors encrypt and authenticate the scan key, so a page ending on a private row does not reveal its account ID. They are bound to the parsed query, expire after one hour, and become invalid on `JWT_SECRET` rotation. Invalid/tampered/query-mismatched cursors return 400. Do not construct or interpret them.
 
