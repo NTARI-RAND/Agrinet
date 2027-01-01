@@ -6,8 +6,10 @@ export function selectAttachment(file) {
   return file ? { file, data: '' } : NO_ATTACHMENT;
 }
 
-export function attachmentLoaded(attachment, data) {
-  return attachment.file ? { ...attachment, data } : attachment;
+// Reads can finish after their file was removed or replaced, so only the file
+// that is still attached may receive its data.
+export function attachmentLoaded(attachment, file, data) {
+  return attachment.file === file ? { ...attachment, data } : attachment;
 }
 
 export function removeAttachment() {

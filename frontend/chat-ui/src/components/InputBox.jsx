@@ -63,7 +63,7 @@ export default function InputBox() {
     const reader = new FileReader();
     reader.onload = () => {
       const base64 = reader.result.split(',')[1];
-      setAttachment((current) => attachmentLoaded(current, base64));
+      setAttachment((current) => attachmentLoaded(current, f, base64));
       if (fileInputRef.current) fileInputRef.current.value = '';
     };
     reader.readAsDataURL(f);
