@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { runTicker } from '../thinkingTicker.mjs';
 
 const MESSAGES = [
   'Preparing crop insights…',
@@ -11,47 +12,20 @@ const RATE = 100; // characters per second
 
 export default function ThinkingTicker({ active }) {
   const [display, setDisplay] = useState('');
-  const frameRef = useRef(0);
+  // The next phrase to show, kept across activations.
   const phraseRef = useRef(0);
-  const bufferRef = useRef('');
-  const startRef = useRef(null);
 
   useEffect(() => {
-    if (!active) {
-      setDisplay('');
-      cancelAnimationFrame(frameRef.current);
-      startRef.current = null;
-    }
-
-    bufferRef.current = MESSAGES[phraseRef.current % MESSAGES.length];
-    setDisplay('');
-    let lastLength = 0;
-
-    const step = (time) => {
-      if (!startRef.current) startRef.current = time;
-      const elapsed = (time - startRef.current) / 1000;
-      const allowed = Math.floor(elapsed * RATE);
-      if (allowed !== lastLength) {
-        const slice = bufferRef.current.slice(0, allowed);
-        setDisplay(slice);
-        lastLength = slice.length;
-      }
-
-      if (lastLength >= bufferRef.current.length) {
-        phraseRef.current = (phraseRef.current + 1) % MESSAGES.length;
-        bufferRef.current = MESSAGES[phraseRef.current];
-        startRef.current = time + 500;
-        lastLength = 0;
-      }
-
-      frameRef.current = requestAnimationFrame(step);
-    };
-
-    frameRef.current = requestAnimationFrame(step);
-
+    const ticker = runTicker({
+      active,
+      messages: MESSAGES,
+      phraseIndex: phraseRef.current,
+      rate: RATE,
+      onText: setDisplay,
+    });
     return () => {
-      cancelAnimationFrame(frameRef.current);
-      startRef.current = null;
+      ticker.stop();
+      phraseRef.current = ticker.phraseIndex();
     };
   }, [active]);
 

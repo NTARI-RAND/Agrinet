@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  createPlan, analyzePlan, resizePlan, previewResize, plantSquare, serializePlan, parsePlan, saveLocalPlan, loadLocalPlan,
+  createPlan, analyzePlan, resizePlan, previewResize, rotatePlan, plantSquare, serializePlan, parsePlan, saveLocalPlan, loadLocalPlan,
 } = require('../lib/gardenPlanner');
 
 test('counts plants using existing spacing and estimates harvest across a leap day', () => {
@@ -97,6 +97,32 @@ test('a resize preview does not project crop growth', t => {
 
   assert.equal(planner.previewResize(plan, 1, 1).removedSquares, 3);
   assert.equal(projectGrowth.mock.callCount(), 0);
+});
+
+test('a clockwise quarter-turn rotates crops and neighbor conflicts without changing totals', () => {
+  const plan = {
+    version: 1,
+    startDate: '2026-03-01',
+    layout: [['tomato', 'carrot', null], ['basil', 'lettuce', 'tomato']],
+  };
+  const original = serializePlan(plan);
+  assert.equal(typeof rotatePlan, 'function', 'the planner must expose a quarter-turn');
+
+  const rotated = rotatePlan(plan);
+  assert.deepEqual(rotated.layout, [['basil', 'tomato'], ['lettuce', 'carrot'], ['tomato', null]]);
+  assert.equal(rotated.startDate, plan.startDate);
+  const analysis = analyzePlan(rotated);
+  assert.equal(analysis.occupiedSquares, 5);
+  assert.equal(analysis.totalPlants, 23);
+  assert.deepEqual(analysis.crops, analyzePlan(plan).crops);
+  assert.deepEqual(analysis.conflicts, [
+    { first: [0, 0], second: [1, 0], crops: ['basil', 'lettuce'] },
+    { first: [0, 1], second: [1, 1], crops: ['tomato', 'carrot'] },
+  ]);
+
+  const fullTurn = rotatePlan(rotatePlan(rotatePlan(rotated)));
+  assert.equal(serializePlan(fullTurn), original);
+  assert.equal(serializePlan(plan), original);
 });
 
 test('export and import preserve an editable plan, excluding unrelated fields', () => {
