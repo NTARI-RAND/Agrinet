@@ -60,9 +60,10 @@ test('the history endpoint returns every message in sent order', async () => {
 test('the responder receives the latest 20 messages in sent order', async (t) => {
   const { client, expected } = storedHistory();
   Message.setDocClient(client);
-  let history;
-  t.mock.method(openAIResponder, 'generateResponse', async ({ chatHistory }) => {
+  let history, current;
+  t.mock.method(openAIResponder, 'generateResponse', async ({ chatHistory, message }) => {
     history = chatHistory;
+    current = message;
     return null;
   });
   const res = { status() { return this; }, json() {} };
@@ -70,7 +71,9 @@ test('the responder receives the latest 20 messages in sent order', async (t) =>
     params: { conversationId: 'c1' },
     body: { from: 'user', content: 'newest question' },
   }, res);
-  assert.deepStrictEqual(history.map(message => message.content), [...expected.slice(-19), 'newest question']);
+  // The responder appends the current message itself, for 20 turns in all.
+  assert.deepStrictEqual(history.map(message => message.content), expected.slice(-19));
+  assert.strictEqual(current.content, 'newest question');
 });
 
 test('attachment names cannot overwrite files outside uploads', async (t) => {
@@ -89,9 +92,7 @@ test('attachment names cannot overwrite files outside uploads', async (t) => {
     },
   });
   const storedPath = path.join(__dirname, '..', msg.file.path);
-  if (path.dirname(storedPath) === path.join(__dirname, '../uploads')) {
-    t.after(() => fs.rmSync(storedPath, { force: true }));
-  }
+  t.after(() => fs.rmSync(storedPath, { force: true }));
 
   assert.strictEqual(fs.readFileSync(target, 'utf8'), 'keep existing content');
   assert.strictEqual(path.dirname(storedPath), path.join(__dirname, '../uploads'));
@@ -127,9 +128,22 @@ for (const targetExists of [true, false]) {
     let destination;
     let persisted = false;
     t.after(() => {
-      if (destination) fs.unlinkSync(destination);
-      fs.rmSync(directory, { recursive: true, force: true });
+      try {
+        // rmSync leaves dangling links behind on Node 24.
+        if (destination) fs.unlinkSync(destination);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
     });
+    try {
+      fs.symlinkSync(outside, path.join(directory, 'probe'));
+    } catch (error) {
+      if (['EPERM', 'EACCES'].includes(error.code)) {
+        t.skip('symlinks not permitted here');
+        return;
+      }
+      throw error;
+    }
     Message.setDocClient({ put: () => ({ promise: async () => { persisted = true; } }) });
     const writeFileSync = fs.writeFileSync;
     // Simulate a pre-existing destination link, then perform the real write.

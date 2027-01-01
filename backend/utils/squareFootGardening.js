@@ -1,3 +1,4 @@
+// Shared with the browser garden planner. Keep this module dependency-free and browser-safe.
 const PLANT_SPACING = {
   tomato: 1, // one plant per square foot
   lettuce: 4,
@@ -38,10 +39,20 @@ function arePlantsCompatible(a, b) {
   return true;
 }
 
+function parsePlantingDate(value) {
+  const date = new Date(value);
+  if (value == null || Number.isNaN(date.valueOf()) ||
+      (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+       (value.startsWith('0000') || date.toISOString().slice(0, 10) !== value))) {
+    throw new Error('Choose a valid planting date.');
+  }
+  return date;
+}
+
 function projectGrowth(plant, startDate) {
   const data = GROWTH_DATA[plant];
   if (!data) throw new Error(`Unknown plant ${plant}`);
-  const start = new Date(startDate);
+  const start = parsePlantingDate(startDate);
   const harvest = new Date(start);
   harvest.setUTCDate(start.getUTCDate() + data.daysToMaturity);
   return { plant, startDate: start, harvestDate: harvest };
@@ -57,6 +68,7 @@ function renderGrid(layout) {
 function planSeason(layout, startDate, season) {
   const months = SEASONAL_WINDOWS[season];
   if (!months) throw new Error(`Unknown season ${season}`);
+  const date = parsePlantingDate(startDate);
   const schedule = [];
   layout.forEach((row, rIdx) => {
     row.forEach((plant, cIdx) => {
@@ -73,7 +85,7 @@ function planSeason(layout, startDate, season) {
           throw new Error(`Incompatible neighbors: ${plant} and ${n}`);
         }
       });
-      const growth = projectGrowth(plant, startDate);
+      const growth = projectGrowth(plant, date);
       schedule.push({
         plant,
         position: [rIdx, cIdx],
@@ -90,8 +102,13 @@ function compareGardenPlans(before, after) {
   const plans = { before, after };
 
   for (const side of ['before', 'after']) {
-    const { layout, startDate, season } = plans[side];
-    const { schedule } = planSeason(layout, startDate, season);
+    let schedule;
+    try {
+      const { layout, startDate, season } = plans[side];
+      ({ schedule } = planSeason(layout, startDate, season));
+    } catch (error) {
+      throw new Error(side + ' plan: ' + error.message, { cause: error });
+    }
 
     for (const { position, plant, harvestDate } of schedule) {
       const key = position.join(',');
@@ -105,7 +122,7 @@ function compareGardenPlans(before, after) {
   return [...squares.values()]
     .filter(({ before: previous, after: next }) =>
       previous?.plant !== next?.plant ||
-      !Object.is(previous?.harvestDate.getTime(), next?.harvestDate.getTime())
+      previous?.harvestDate.getTime() !== next?.harvestDate.getTime()
     )
     .sort((a, b) => a.position[0] - b.position[0] || a.position[1] - b.position[1]);
 }

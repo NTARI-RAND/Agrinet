@@ -72,6 +72,10 @@ function previewResize(plan, rows, columns) {
   return { plan: resized, removedSquares: analyzePlan(plan).occupiedSquares - analyzePlan(resized).occupiedSquares };
 }
 
+function hasPlantedSquares(plan) {
+  return plan.layout.some(row => row.some(Boolean));
+}
+
 function analyzePlan(plan) {
   validatePlan(plan);
   const counts = new Map();
@@ -121,4 +125,4 @@ function loadLocalPlan(storage) {
   return saved === null ? null : parsePlan(saved);
 }
 
-module.exports = { CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, resizePlan, previewResize, rotatePlan, plantSquare, serializePlan, parsePlan, saveLocalPlan, loadLocalPlan };
+module.exports = { CROPS, MAX_PLAN_BYTES, createPlan, analyzePlan, hasPlantedSquares, resizePlan, previewResize, rotatePlan, plantSquare, serializePlan, parsePlan, saveLocalPlan, loadLocalPlan };

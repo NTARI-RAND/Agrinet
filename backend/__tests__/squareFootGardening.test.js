@@ -101,6 +101,14 @@ describe('compareGardenPlans', () => {
     const before = { ...spring, layout: [['tomato', 'basil']] };
     const after = { ...spring, layout: [['tomato', 'carrot']] };
 
-    expect(() => compareGardenPlans(before, after)).toThrow(/Incompatible neighbors/);
+    expect(() => compareGardenPlans(before, after)).toThrow(/after plan: Incompatible neighbors/);
   });
+});
+
+test('comparison identifies the plan with an invalid planting date', () => {
+  const valid = { layout: [['tomato']], startDate: '2026-03-01', season: 'spring' };
+  expect(() => compareGardenPlans({ ...valid, startDate: '2026-02-30' }, valid))
+    .toThrow(/before plan:.*planting date/i);
+  expect(() => compareGardenPlans(valid, { ...valid, layout: [[null]], startDate: '' }))
+    .toThrow(/after plan:.*planting date/i);
 });

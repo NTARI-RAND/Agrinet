@@ -20,7 +20,7 @@ test('PRICE queries with different whitespace look up the same multiword crop', 
   });
 
   const { handleIncomingSMS } = require(controllerModule);
-  for (const body of ['PRICE Sweet Corn', '  PRICE   Sweet   Corn  ', 'PRICE\tSweet\tCorn']) {
+  for (const body of ['PRICE Sweet Corn', '  PRICE   Sweet   Corn  ', 'PRICE\tSweet\tCorn', '  BEI  Sweet Corn  ']) {
     await t.test(JSON.stringify(body), async () => {
       getPrice.mock.resetCalls();
       enqueueSms.mock.resetCalls();

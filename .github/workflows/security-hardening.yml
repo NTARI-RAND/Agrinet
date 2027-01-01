@@ -13,6 +13,11 @@ permissions:
 jobs:
   backend-regression:
     runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports:
+          - 18001:8000
     defaults:
       run:
         working-directory: backend
@@ -29,6 +34,17 @@ jobs:
         run: npm ci
       - name: Run complete backend test suite
         run: npm test
+      - name: Wait for DynamoDB Local
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --silent --output /dev/null http://127.0.0.1:18001; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify conversation ownership against DynamoDB Local
+        env:
+          DYNAMODB_ENDPOINT: http://127.0.0.1:18001
+        run: node scripts/check-conversation-ownership.js
       - name: Check whitespace errors across the PR
         working-directory: .
         run: git diff --check origin/main...HEAD
