@@ -145,6 +145,7 @@ test('location persistence and discovery against DynamoDB Local', async t => {
       const empty = await request('/' + search);
       assert.deepEqual(empty.body, []);
       assert.ok(empty.cursor);
+      assert.ok(!Buffer.from(empty.cursor, 'base64url').includes(first.LastEvaluatedKey.id), 'cursor must not reveal the scan key');
       assert.equal((await request('/' + search + '&cursor=' + empty.cursor)).status, 200);
     });
     await check('storage failure never reports saved or returns a successful empty discovery', async () => {

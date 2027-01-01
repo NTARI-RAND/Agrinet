@@ -34,9 +34,9 @@ Coordinates use the existing AgriNet decimal-string format. Latitude is inclusiv
 
 `DELETE /api/location/:id` removes the owner's stored record and returns 204 with no body, including when nothing was saved. Neither withdrawing nor deleting can recall copies already downloaded, and deleting does not reach database backups.
 
-The save response includes `message`, `id`, `coordinates`, `share`, and optional `locationType`. Owner reload returns the same location fields without `message`; an unsaved location returns 404. Responses use `Cache-Control: no-store`. Invalid values return 400, missing/invalid account tokens 401, other owners 403, and storage failures 500.
+The save response includes `message`, `id`, `coordinates`, `share`, and optional `locationType`. Owner reload returns the same location fields without `message`; an unsaved location returns 404. Responses from the location routes use `Cache-Control: no-store`; errors raised earlier, such as 429, do not carry it or any location data. Invalid values return 400, missing/invalid account tokens 401 (403 when a request has neither a token nor an API key), other owners 403, and storage failures 500.
 
-All location requests, including discovery, share a limit of 30 per minute (`locationRateLimit` in `backend/middleware/rateLimit.js`). Requests authenticated by an account token are counted per account. Requests carrying the shared API key are counted per IP address, even with a bearer token alongside. Excess requests return HTTP 429 with `Retry-After`. The general API limit of 120 requests per minute also applies.
+All location requests that pass the server's authentication middleware, including discovery, share a limit of 30 per minute (`locationRateLimit` in `backend/middleware/rateLimit.js`). Requests authenticated by an account token are counted per account. Requests carrying the shared API key are counted per IP address, even with a bearer token alongside. That is the address of the direct connection, so clients behind one reverse proxy share a count. Excess requests return HTTP 429 with `Retry-After`. The general API limit of 120 requests per minute also applies.
 
 Counters are local to each server process and reset on restart unless `REDIS_URL` is set, which shares them across instances.
 
