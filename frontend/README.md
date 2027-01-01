@@ -15,6 +15,8 @@ server, account, API key, or external service.
 
 Choose a bed from 1–8 feet in each dimension, set the planting date, select a crop,
 then click or keyboard-activate a square. **Erase a square** clears a planting.
+**Rotate bed clockwise** turns the layout by 90 degrees and swaps the width and
+length.
 Counts, adjacent-crop warnings, and estimated harvest dates reuse
 `backend/utils/squareFootGardening.js`. The four supported crops are tomato,
 lettuce, carrot, and basil. Harvest estimates use fixed maturity intervals;
